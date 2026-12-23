@@ -26,7 +26,7 @@ async function shoot(name, dist) {
   const app = await _electron.launch({ cwd: root, executablePath: createRequire(import.meta.url)('electron'), env: { ...process.env, JARVIS_DIST: path.resolve(root, dist) }, args: ['.', '--mute-audio', '--disable-features=CalculateNativeWinOcclusion', `--user-data-dir=${mkdtempSync(path.join(tmpdir(), 'jarvis-'))}`] });
   try {
     const page = await app.firstWindow(); await page.waitForFunction(() => window.__jarvis, null, { timeout: 30000 });
-    await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width: L.px[0], height: L.px[1], screenWidth: L.px[0], screenHeight: L.px[1], deviceScaleFactor: 1, mobile: false });
+    const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setDeviceMetricsOverride', { width: L.px[0], height: L.px[1], screenWidth: L.px[0], screenHeight: L.px[1], deviceScaleFactor: 1, mobile: false });
     await page.evaluate(([how, L]) => { __jarvis.settings.set({ seenIntro: true, quality: 'high', ...(how === 'set' ? { screenInches: L.inches } : {}) }); dispatchEvent(new Event('resize')); }, [how, L]);
     await page.getByText('Use mouse instead').click(); await page.waitForTimeout(1500);
     await page.evaluate(b => { window.__box = b; }, box);
@@ -43,7 +43,9 @@ async function shoot(name, dist) {
     let i = 0; for (const n of pick) {
       const { r } = at.get(n) ?? at.get(n - 1) ?? at.get(n - 2);
       await page.evaluate(([x, y, z]) => new Promise(ok => { __jarvis.sim.setHead({ x, y, z }); requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))); }), r.slice(2, 5));
-      await page.screenshot({ path: path.join(to, `${String(i++).padStart(5, '0')}.jpg`), type: 'jpeg', quality: 92 });
+      // page.screenshot() may drop the size set above.
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 }); writeFileSync(path.join(to, `${String(i++).padStart(5, '0')}.jpg`), Buffer.from(data, 'base64'));
+      if (i % 100 === 1 && (await page.evaluate(() => `${innerWidth}x${innerHeight}`)) !== L.px.join('x')) throw new Error('the window has another size than the laptop');
     }
   } finally { await app.close(); }
   return pick.map((_, i) => path.join(to, `${String(i).padStart(5, '0')}.jpg`));
