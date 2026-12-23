@@ -1,6 +1,6 @@
 /** One hand of the user: filtering, recognition and the public HandState with its one-frame edges. */
 import { clamp, damp, invLerp } from '../core/math';
-import { effectiveEye, projectToScreen, unprojectNeutral, NEUTRAL_EYE } from '../core/projection';
+import { effectiveEye, projectToScreen, unprojectFrom, unprojectNeutral, NEUTRAL_EYE } from '../core/projection';
 import type { GestureName, HandState, PinchState, Quat, ScreenInfo, Side, Vec3, ViewName } from '../core/types';
 import { Glide, OneEuro, OutlierGate, tune } from './filters';
 import { createFeatures, measure, PALM_POINTS, type HandFeatures } from './handGeometry';
@@ -382,7 +382,7 @@ export class HandChannel {
   /** Make the hand disappear at the next update without waiting for the grace period. */
   drop() { this.live = false; this.lastSeen = -1; }
 
-  update(dt: number, now: number, graceMs: number, screen: ScreenInfo, headEye: Vec3, parallax: number) {
+  update(dt: number, now: number, graceMs: number, screen: ScreenInfo, headEye: Vec3, parallax: number, seat: Readonly<Vec3> = NEUTRAL_EYE) {
     const s = this.state, r = this.recognizer;
     if (this.live && now - this.lastSeen > graceMs) this.live = false;
     s.appeared = this.live && !s.present;
@@ -412,7 +412,7 @@ export class HandChannel {
 
     const snap = s.appeared || this.opt.direct;
     const aim = this.glideAim.step(dt), local = this.glideShape.step(dt);
-    const palm = unprojectNeutral(aim[0], aim[1], aim[2], this.palmNow);
+    const palm = this.view === 'ar' ? unprojectNeutral(aim[0], aim[1], aim[2], this.palmNow) : unprojectFrom(effectiveEye(seat, parallax, this.eye), aim[0], aim[1], aim[2], this.palmNow);
     if (s.appeared || this.jumped) Object.assign(this.lastPalm, palm);
     this.jumped = false;
     if (dt > 0) {

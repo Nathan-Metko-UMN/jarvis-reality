@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
-import { coverSize, effectiveEye, HAND_Z_NEUTRAL, imageToScreen, NEUTRAL_EYE, projectToScreen, unprojectNeutral } from '../src/core/projection';
-import { DEFAULT_SETTINGS } from '../src/core/settings';
+import { coverSize, effectiveEye, HAND_Z_NEUTRAL, imageToScreen, NEUTRAL_EYE, projectToScreen, unprojectFrom, unprojectNeutral } from '../src/core/projection';
+import { createSettings, DEFAULT_SETTINGS, screenInfo } from '../src/core/settings';
+import { fromStage, setSeat, toStage } from '../src/music/mapping';
+import { cameraEffects, maybeInLid, openCamera } from '../src/tracking/camera';
 import type { GestureName, ScreenInfo, Side, TrackingFrame } from '../src/core/types';
 import { createSimTracker, type HandPose } from '../src/tracking';
 import type { SimTracker } from '../src/tracking/simTracker';
@@ -544,28 +546,97 @@ describe('head', () => {
     // ...and a point of the back wall left of the window's view comes into it at the left edge.
     const wall = { x: -3, y: 0, z: -4 }; expect(on(wall, mid)).toBeLessThan(0); expect(on(wall, right)).toBeGreaterThan(0);
   });
-  it('the first steady second in front of the camera becomes straight-on, without a jump, on whichever side it is', () => {
+  it('the room waits for a steady second, then glides to where the eyes really are, on whichever side that is', () => {
     for (const x of [-1.5, 0, 1.5]) {
       const c = new TrackingCore(false), n = rng(9); c.head.autoCenter = true; let worst = 0;
-      const steady = () => { const e = c.frame.head.eye; worst = Math.max(worst, Math.hypot(e.x, e.y, e.z - 6)); return face(x + n() * 0.02, 0.8, 7 + n() * 0.05); };
-      run(c, steady, 90); expect(worst).toBeLessThan(0.15);
-      run(c, () => face(x - 1, 0.8, 7), 60, 4000); expect(c.frame.head.eye.x).toBeCloseTo(1, 1);
+      const lid = { ...screen, lid: true, cameraX: 0, cameraY: 1 }; c.configure({ ...DEFAULT_SETTINGS }, lid);
+      let was = { ...c.frame.head.eye }, first = 0;
+      const steady = (i: number) => { const e = c.frame.head.eye; if (i < 20) first = Math.max(first, Math.hypot(e.x, e.y, e.z - 6)); worst = Math.max(worst, Math.hypot(e.x - was.x, e.y - was.y, e.z - was.z)); was = { ...e }; return face(x + n() * 0.02, 0.8, 7 + n() * 0.05); };
+      run(c, steady, 120); expect(first).toBeLessThan(0.01); expect(worst).toBeLessThan(0.4);
+      const e = c.frame.head.eye; expect(e.x).toBeCloseTo(-x, 1); expect(e.y).toBeCloseTo(0.2, 1); expect(e.z).toBeCloseTo(7, 1);
+      run(c, () => face(x - 1, 0.8, 7), 60, 4000); expect(e.x).toBeCloseTo(1 - x, 1);
+      c.configure({ ...DEFAULT_SETTINGS, centred: true }, lid); run(c, () => face(x - 1, 0.8, 7), 40, 6000); expect(e.x).toBeCloseTo(1, 1); expect(e.y).toBeCloseTo(0, 1); expect(e.z).toBeCloseTo(7, 1);
     }
   });
-  it('recentres, holds, then eases back when the face is lost', () => {
-    const c = new TrackingCore(false); run(c, () => face(-1, 0.5, 7), 60); c.head.recenter(); run(c, () => face(-1, 0.5, 7), 60, 2000);
-    let e = c.frame.head.eye; expect(Math.hypot(e.x, e.y, e.z - 6)).toBeLessThan(0.05);
-    run(c, () => face(-2, 0.5, 7), 60, 4000); expect(e.x).toBeCloseTo(1, 1);
-    run(c, () => null, 13, 6000); expect(e.x).toBeGreaterThan(0.95); expect(c.frame.head.present).toBe(true);
-    run(c, () => null, 120, 6500); e = c.frame.head.eye; expect(Math.abs(e.x)).toBeLessThan(0.05); expect(c.frame.head.present).toBe(false);
+  it('a camera on a monitor is taken to look down so that the eyes are level with the upper part of the screen', () => {
+    // 15 cm below the middle of the picture although the user looks straight at the screen: it is tilted down, not they low.
+    const c = new TrackingCore(false); c.head.autoCenter = true; c.configure({ ...DEFAULT_SETTINGS }, { ...screen, cameraX: 0, cameraY: 1 }); run(c, () => face(0, -1.5, 6), 120);
+    const e = c.frame.head.eye; expect(e.y).toBeCloseTo(0.2 * screen.height, 1); expect(e.z).toBeGreaterThan(5.9); expect(e.z).toBeLessThan(6.3);
+    run(c, () => face(0, -2, 6), 60, 6000); expect(e.y).toBeGreaterThan(0.2 * screen.height + 0.4); expect(e.y).toBeLessThan(0.2 * screen.height + 0.6); // still follows up and down
   });
+  it('draws for one eye when asked to', () => {
+    const at = (eyes: 'both' | 'left' | 'right') => { const c = new TrackingCore(false); c.configure({ ...DEFAULT_SETTINGS, eyes }, screen); run(c, () => face(0, 0.4, 6), 60); return c.frame.head.eye.x; };
+    expect(at('both')).toBeCloseTo(0, 2); expect(at('right')).toBeCloseTo(0.31, 1); expect(at('left')).toBeCloseTo(-0.31, 1);
+  });
+  it('stays when the face is lost for a moment, and goes back to the seat after a while', () => {
+    const c = new TrackingCore(false); run(c, () => face(-1, 0.5, 7), 60); c.head.recenter(); run(c, () => face(-1, 0.5, 7), 60, 2000);
+    const e = c.frame.head.eye; expect(e.x).toBeCloseTo(1, 1); expect(e.z).toBeCloseTo(7, 1);
+    run(c, () => face(-2, 0.5, 7), 60, 4000); expect(e.x).toBeCloseTo(2, 1);
+    run(c, () => null, 13, 6000); expect(c.frame.head.present).toBe(true);
+    run(c, () => null, 90, 6500); expect(e.x).toBeGreaterThan(1.9); expect(c.frame.head.present).toBe(false);
+    run(c, () => null, 200, 9500); expect(e.x).toBeCloseTo(1, 1);
+  });
+  const lid = { ...screen, lid: true, cameraX: 0, cameraY: 1, display: screen.height }, desk = { ...lid, lid: false };
+  const seated = (scr: typeof lid, s: Partial<typeof DEFAULT_SETTINGS> = {}, f = () => face(0, -1.5, 6)) => { const c = new TrackingCore(false); c.head.autoCenter = true; c.configure({ ...DEFAULT_SETTINGS, ...s }, scr); run(c, f, 120); return c; };
+  it('knows the tilt of a camera on a monitor again after the window was on the laptop', () => {
+    const c = seated(desk), e = c.frame.head.eye, y = e.y;
+    c.configure({ ...DEFAULT_SETTINGS }, lid); run(c, () => face(0, -1.5, 6), 60, 4000); expect(e.y).toBeCloseTo(2.5, 1);
+    c.configure({ ...DEFAULT_SETTINGS }, desk); run(c, () => face(0, -1.5, 6), 60, 6000); expect(e.y).toBeCloseTo(y, 1); expect(y).toBeCloseTo(0.2 * screen.height, 1);
+  });
+  it('a new view angle or screen size leaves the eyes level with the same part of the screen, without R', () => {
+    for (const centred of [false, true]) for (const [s, scr] of [[{ cameraFov: 90 }, desk], [{ cameraFov: 55 }, desk], [{}, { ...desk, cameraY: 1.7, height: 3.2, display: 3.2 }]] as const) {
+      const c = seated(desk, { centred }); c.configure({ ...DEFAULT_SETTINGS, centred, ...s }, scr); run(c, () => face(0, -1.5, 6), 90, 4000);
+      expect(Math.abs(c.frame.head.eye.y - (centred ? 0 : scr.cameraY - 0.06 - 0.3 * scr.display))).toBeLessThan(0.06);
+      const y = c.frame.head.eye.y; expect(c.head.recenter()).toBe('set'); run(c, () => face(0, -1.5, 6), 60, 7000); expect(c.frame.head.eye.y).toBeCloseTo(y, 1);
+    }
+  });
+  it('does not take a head that is still sinking onto the chair for the seat', () => {
+    // Without a rest first, and after a calm second in which the user still stood.
+    for (const wait of [0, 40]) for (const n of [30, 45]) {
+      const c = new TrackingCore(false); c.head.autoCenter = true; c.configure({ ...DEFAULT_SETTINGS }, desk);
+      run(c, (i) => face(0, -4.5 + 3 * Math.min(1, Math.max(0, (i - wait) / n)), 6), 280); expect(c.frame.head.eye.y).toBeCloseTo(0.2 * screen.height, 1);
+    }
+  });
+  it('R says when it could not do or change anything', () => {
+    const c = seated(lid), y = c.frame.head.eye.y; expect(c.head.recenter()).toBe('same'); run(c, () => face(0, -1.5, 6), 40, 4000); expect(c.frame.head.eye.y).toBeCloseTo(y, 2);
+    run(c, () => null, 60, 6000); expect(c.head.recenter()).toBe('nobody');
+    expect(seated(lid, { centred: true }).head.recenter()).toBe('set');
+  });
+  it('a camera picture turned round puts the seat on the other side, wherever the window is', () => {
+    const off = { ...lid, cameraX: -0.83 }, f = () => face(-1.5, 0.8, 6);
+    const flipped = seated(lid, { headFlip: true }, f); expect(flipped.frame.head.eye.x).toBeCloseTo(-1.5, 1); run(flipped, () => face(-2.5, 0.8, 6), 60, 4000); expect(flipped.frame.head.eye.x).toBeCloseTo(-2.5, 1);
+    for (const centred of [false, true]) { const c = seated(off, { centred }, f); c.configure({ ...DEFAULT_SETTINGS, centred, cameraMirrored: true }, off); run(c, f, 90, 4000); expect(c.frame.head.eye.x).toBeCloseTo(centred ? 0 : -1.5 - 0.83, 1); }
+  });
+  it('more strength moves nothing while the head is still, and exaggerates what it does', () => {
+    const at = (parallax: number, x: number) => { const c = seated(lid, { parallax }, () => face(0, -1, 5.5)); run(c, () => face(-x, -1, 5.5), 90, 4000); return effectiveEye(c.frame.head.eye, parallax); };
+    const still = at(1, 0), more = at(2, 0); expect(more.x).toBeCloseTo(still.x, 2); expect(more.y).toBeCloseTo(still.y, 2); expect(at(2, 0.5).x).toBeCloseTo(1, 1); expect(at(0, 0.5)).toMatchObject({ x: 0, y: 0, z: 6 });
+  });
+  it('hands are put into the room as seen from the seat, so reaching forward does not move them on the screen', () => {
+    for (const f of [() => face(0, 0.4, 6), () => face(0, -1, 5.5), () => face(-1.5, 0.4, 7)]) {
+      const c = seated(lid, {}, f), { seat } = c.head, e = c.frame.head.eye; expect(Math.hypot(seat.x - e.x, seat.y - e.y, seat.z - e.z)).toBeLessThan(0.1);
+      for (const z of [-1, -2.5, -5]) { const p = unprojectFrom(seat, 0.6, -0.3, z, { x: 0, y: 0, z: 0 }), q = projectToScreen(p, e, screen); expect(q.x).toBeCloseTo(0.5 + 0.6 / screen.width, 1); expect(q.y).toBeCloseTo(0.5 + 0.3 / screen.height, 1); }
+    }
+  });
+  it('in the room a hand plays the same note and height from any seat', () => {
+    for (const eye of [{ x: 0, y: 0, z: 6 }, { x: 1.2, y: 1.6, z: 5.5 }]) {
+      setSeat(eye, 1); for (const z of [-1, -2.5, -5]) { const p = unprojectFrom(eye, 0.25 * screen.width, -0.3 * screen.height, z, { x: 0, y: 0, z: 0 }), s = { x: 0, y: 0 }; toStage(p, screen, s); expect(s.x).toBeCloseTo(0.5, 6); expect(s.y).toBeCloseTo(-0.6, 6); const q = fromStage(s.x, s.y, z, screen, { x: 0, y: 0, z: 0 }); expect(q.x).toBeCloseTo(p.x, 6); expect(q.y).toBeCloseTo(p.y, 6); }
+    }
+    setSeat(undefined, 0);
+  });
+  // 1 mm: three times what the model does with the sharp picture of the drawn head in tests/window. No real webcam has been measured.
   it('is steady at rest and never jumps when the face returns', () => {
     const c = new TrackingCore(false), n = rng(5), xs: number[] = [];
-    run(c, () => { const f = face(-1 + n() * 0.03, 0.5, 6.5 + n() * 0.15); xs.push(c.frame.head.eye.x); return f; }, 120);
+    run(c, () => { const f = face(-1 + n() * 0.01, 0.5, 6.5 + n() * 0.05); xs.push(c.frame.head.eye.x); return f; }, 120);
     const tail = xs.slice(60); expect(Math.max(...tail) - Math.min(...tail)).toBeLessThan(0.02);
     run(c, () => null, 90, 5000); let prev = c.frame.head.eye.x, step = 0;
     run(c, () => { step = Math.max(step, Math.abs(c.frame.head.eye.x - prev)); prev = c.frame.head.eye.x; return face(-3, 0.5, 6.5); }, 60, 9000);
     expect(step).toBeLessThan(0.35); expect(c.frame.head.eye.x).toBeCloseTo(3, 1);
+  });
+  it('a noisy picture, three times as bad, hardly makes the room shiver', () => {
+    for (const seed of [1, 5, 77]) {
+      const c = new TrackingCore(false), n = rng(seed), xs: number[] = []; run(c, () => { xs.push(c.frame.head.eye.x); return face(-1 + n() * 0.03, 0.5, 6.5 + n() * 0.15); }, 240);
+      const tail = xs.slice(120), mean = tail.reduce((a, b) => a + b) / tail.length; expect(Math.sqrt(tail.reduce((a, b) => a + (b - mean) ** 2, 0) / tail.length)).toBeLessThan(0.008); expect(Math.max(...tail) - Math.min(...tail)).toBeLessThan(0.035);
+    }
   });
   it('reports a blink once', () => {
     const c = new TrackingCore(false); let blinks = 0;
@@ -576,7 +647,7 @@ describe('head', () => {
     for (const parallax of [0, 0.6, 1.4]) {
       const s = sim(), eye = { x: 1.5, y: 0.8, z: 7 };
       s.t.configure({ ...DEFAULT_SETTINGS, parallax }, screen); s.t.setHead(eye); s.t.setHand('right', { palm, pinch: 1 }); s.step(3);
-      const h = s.hand('right'), want = projectToScreen(h.pinchPoint, effectiveEye(eye, parallax), screen);
+      const h = s.hand('right'), more = Math.max(1, parallax), want = projectToScreen(h.pinchPoint, effectiveEye({ x: eye.x * more, y: eye.y * more, z: eye.z }, parallax), screen);
       expect(h.cursor.x).toBeCloseTo(want.x, 6); expect(h.cursor.y).toBeCloseTo(want.y, 6);
     }
     const p = unprojectNeutral(0.8, -0.4, -4), c = projectToScreen(p, NEUTRAL_EYE, screen);
@@ -607,5 +678,46 @@ describe('arms', () => {
     const a = run(cut, (c) => { c.pushHands([camHand('right', {} as HandPose, 0.35, { u: 0.25, v: 0.3 })], 1280, 720, (t += 66) - 66, t - 66); }).right;
     expect(a.present).toBe(true); expect(a.elbow).toBeGreaterThan(0.8); expect(a.extension).toBeGreaterThan(0.3); expect(a.extension).toBeLessThan(1);
     expect(Number.isFinite(a.raise)).toBe(true);
+  });
+});
+
+describe('camera effects of Windows', () => {
+  const stream = (settings: Record<string, unknown>, can: Record<string, unknown[]>, refuse = false) => {
+    const track = { getSettings: () => settings, getCapabilities: () => can, applyConstraints: async (c: { advanced: Record<string, unknown>[] }) => { if (refuse) throw new Error('no'); Object.assign(settings, ...c.advanced); } };
+    return { getVideoTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  it('are switched off, and named when they stay on', async () => {
+    const open = (s: MediaStream) => { vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => s } }); return openCamera(); };
+    expect(cameraEffects(await open(stream({ faceFraming: true, eyeGazeCorrection: 'on' }, { faceFraming: [true, false], eyeGazeCorrection: ['off', 'on', 'stare'] })))).toEqual([]);
+    expect(cameraEffects(await open(stream({ faceFraming: true }, { faceFraming: [true] })))).toEqual(['Automatic framing']);
+    expect(cameraEffects(await open(stream({ faceFraming: true }, { faceFraming: [true, false] }, true)))).toEqual(['Automatic framing']);
+    expect(cameraEffects(await open(stream({ width: 1280 }, {})))).toEqual([]); // an ordinary webcam
+  });
+});
+
+describe('the camera of a laptop', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const camera = (label: string, id: string, user = false) => ({ kind: 'videoinput', label, deviceId: id, getCapabilities: () => (user ? { facingMode: ['user'] } : {}) });
+  const opened = (c: ReturnType<typeof camera>) => ({ getVideoTracks: () => [{ label: c.label, getCapabilities: c.getCapabilities, getSettings: () => ({ deviceId: c.deviceId }) }] }) as unknown as MediaStream;
+  const ask = (use: ReturnType<typeof camera>, ...others: ReturnType<typeof camera>[]) => { vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [use, ...others] } }); return maybeInLid(opened(use)); };
+  it('is taken for the one in the lid unless something speaks against it', async () => {
+    const own = camera('Integrated Camera', 'a', true), silent = camera('USB2.0 HD UVC WebCam', 'b');
+    expect(await ask(own)).toBe(true); expect(await ask(silent)).toBe(true); expect(await ask(own, silent)).toBe(true);
+    expect(await ask(silent, own)).toBe(false); expect(await ask(camera('Logitech BRIO', 'c'))).toBe(false); expect(await maybeInLid(null)).toBe(true);
+  });
+});
+
+describe('where the picture is on the display', () => {
+  it('the camera sits above the whole display, not above the window', () => {
+    const full = screenInfo(14, 1440, 900, 1440, 900), cm = full.height / 900;
+    expect(full.cameraX).toBe(0); expect(full.cameraY).toBeCloseTo(full.height / 2 + 0.06, 5);
+    const low = screenInfo(14, 1440, 820, 1440, 900, { left: 0, top: 32 }); expect(low.cameraY).toBeCloseTo((410 + 32) * cm + 0.06, 5);
+    const right = screenInfo(14, 960, 600, 1440, 900, { left: 480, top: 300 }); expect(right.cameraX).toBeCloseTo(-240 * cm, 5); expect(right.cameraY).toBeCloseTo(600 * cm + 0.06, 5);
+  });
+  it('a head effect that was turned around in an earlier version starts the right way round', () => {
+    const store = (v: object) => ({ getItem: () => JSON.stringify(v), setItem: () => {} });
+    expect(createSettings(store({ cameraMirrored: false, headFlip: true })).value.headFlip).toBe(false);
+    expect(createSettings(store({ cameraMirrored: false, headFlip: true, centred: false })).value.headFlip).toBe(true);
   });
 });

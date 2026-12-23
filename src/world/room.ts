@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMMON, HOLO_BLEND, STROKE, type Uniforms } from './shared';
+import { COMMON, HOLO_BLEND, SHADES, STROKE, type Uniforms } from './shared';
 
 // ───────────── shell: floor, ceiling, walls. Unit coordinates, sized to the screen in the vertex shader. ─────────────
 
@@ -37,14 +37,15 @@ void main() {
   bool side = aFace > 1.5 && aFace < 3.5, back = aFace > 3.5;
   vec3 p = vec3(position.xy * uHalf, -position.z * DEPTH);
   float d = -p.z, fog = exp(-d * .17), haze = 1. - exp(-d * .1), lit = 1. + .9 * uBreath;
-  vec2 cells = max(vec2(2.), floor(2. * uHalf / .42 + .5)), across = (p.xy + uHalf) / (2. * uHalf) * cells;
+  vec2 cells = max(vec2(2.), floor(2. * uHalf / .5 + .5)), across = (p.xy + uHalf) / (2. * uHalf) * cells;
   vP = p;
   // grid coordinates: a line at every integer. z = the heavier ribs, one every 2 units of depth
-  vG = back ? vec3(across, .5) : vec3(side ? across.y : across.x, d / .4, d / 2.);
+  vG = back ? vec3(across, .5) : vec3(side ? across.y : across.x, d / .5, d / 2.);
   // distance to the edges of the face = zw - abs(xy)
   vE = back ? vec4(p.xy, uHalf) : side ? vec4(p.y, 0., uHalf.y, 99.) : vec4(p.x, 0., uHalf.x, 99.);
-  // near black, a breath of blue toward the far end
-  vBase = mix(vec3(.0016, .0040, .0075), vec3(.0030, .0105, .0190), haze) * lit;
+  // Lit from above the glass: a light floor, darker walls, a dark ceiling, and less of it toward the far end.
+  float face = back ? 1.05 : side ? mix(1.05, .55, position.y * .5 + .5) : aFace > .5 ? .3 : 1.5;
+  vBase = vec3(.0150, .0345, .0540) * face * mix(1., .5, haze) * lit;
   vI = vec2(fog * lit, (back ? 1.4 : 1.) * .25 * fog * lit);
   vFloor = 1. - min(1., aFace);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
@@ -53,7 +54,7 @@ void main() {
 
 const SHELL_FRAG = /* glsl */`
 ${COMMON}${STROKE}
-uniform vec4 uMark[2];
+uniform vec4 uMark[2], uShade[${SHADES}], uDark;
 varying vec3 vP, vG, vBase; varying vec4 vE; varying vec2 vI; varying float vFloor;
 void main() {
   // repeating lines at every integer; they fade to their average once cells get smaller than ~3 px
@@ -63,7 +64,9 @@ void main() {
   float lines = max(line.x, line.y);
   // the edges of the box carry most of the depth
   vec2 e = vE.zw - abs(vE.xy); float seam = min(e.x, e.y);
-  vec3 col = vBase + CYAN * ((lines * .065 + line.z * .13) * vI.x + strokeF(seam, .0035, fwidth(seam)) * vI.y);
+  vec3 col = vBase + CYAN * ((lines * .17 + line.z * .20) * vI.x + strokeF(seam, .0035, fwidth(seam)) * vI.y);
+  // the reveal of the window: its near edge catches the light, so that the eye finds where the glass is
+  col += vec3(.022, .052, .078) * (1. - smoothstep(.10, .10 + fwidth(vP.z), -vP.z));
 
   if (uWave > 0.) {
     float behind = -vP.z - uWaveD;
@@ -71,6 +74,9 @@ void main() {
   }
   vec2 px = fwidth(vP.xz); // out here: a derivative inside the branch would make the compiler run it for every wall too
   if (vFloor > .5) {
+    float shade = 1.;
+    for (int i = 0; i < ${SHADES}; i++) { vec2 s = (vP.xz - uShade[i].xy) / max(uShade[i].zw, vec2(.01)); shade *= 1. - uDark[i] * exp(-dot(s, s) * 1.2); }
+    col *= shade;
     vec2 q = vP.xz + vec2(0., 2.6);
     float R = length(q), s = min(uHalf.x * .5, .95);
     col += CYAN * (strokeF(abs(R - s), .004, dot(abs(q), px) / max(R, .01)) * .30 + exp(-R * R / (s * s) * 1.8) * .010) * (1. + .9 * uBreath);
@@ -111,10 +117,43 @@ void main() {
 
 export const MAX_DUST = 90;
 
-/** The hologram room: a quiet box of lines whose only job is to make depth readable. */
+// ───────────── posts: ribs on the walls at known depths that hide and show the wall behind them when the head moves ─────────────
+// Like the shell they are behind every model and hand: nothing in the user's hands may be cut by a rib.
+
+/** depth of each pair, far ones first: the nearer ones are drawn over them */
+const POSTS = [7, 4.6, 2.2] as const, POST_W = .13;
+const POST_VERT = /* glsl */`
+${COMMON}
+attribute vec4 aPost;
+varying vec2 vUv2; varying float vLight, vFog;
+void main() {
+  vec3 p = vec3(aPost.x * (uHalf.x - POST_W * .5) + position.x * POST_W, position.y * uHalf.y * 2., -aPost.z + position.z * POST_W);
+  vUv2 = uv; vFog = exp(aPost.z * -.12);
+  vLight = abs(normal.z) > .5 ? 1. : .5;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+  gl_Position.z = gl_Position.w * .999999;
+}`;
+const POST_FRAG = /* glsl */`
+${COMMON}
+varying vec2 vUv2; varying float vLight, vFog;
+void main() {
+  float e = min(vUv2.x, 1. - vUv2.x), f = fwidth(vUv2.x);
+  vec3 col = vec3(.042, .090, .135) * vLight * mix(1.2, .5, vUv2.y) + CYAN * .16 * (1. - smoothstep(.05, .05 + f, e));
+  gl_FragColor = vec4(col * vFog * (1. + .9 * uBreath), 1.);
+}`;
+function postGeometry(): THREE.BufferGeometry {
+  const box = new THREE.BoxGeometry(1, 1, 1), g = new THREE.InstancedBufferGeometry(), at: number[] = [];
+  g.index = box.index; for (const k of ['position', 'normal', 'uv']) g.setAttribute(k, box.getAttribute(k));
+  for (const z of POSTS) at.push(-1, 0, z, 0, 1, 0, z, 0);
+  g.setAttribute('aPost', new THREE.InstancedBufferAttribute(new Float32Array(at), 4)); g.instanceCount = at.length / 4;
+  return g;
+}
+
+/** The hologram room: a quiet box whose only job is to make depth readable. */
 export class Room {
   readonly group = new THREE.Group();
   private readonly dust: THREE.Points;
+  private readonly posts: THREE.Mesh;
   private readonly owned: { dispose(): void }[] = [];
 
   constructor(u: Uniforms) {
@@ -133,6 +172,9 @@ export class Room {
       uniforms: u, depthWrite: false, side: THREE.DoubleSide, vertexShader: SHELL_VERT, fragmentShader: SHELL_FRAG,
     })), 1000);
 
+    // After the shell, which would paint over them, and before the camera picture, which fades in over both.
+    this.posts = add(new THREE.Mesh(postGeometry(), new THREE.ShaderMaterial({ uniforms: u, depthWrite: false, defines: { POST_W: POST_W.toFixed(3) }, vertexShader: POST_VERT, fragmentShader: POST_FRAG })), 1000.5);
+
     const seeds = new Float32Array(MAX_DUST * 4);
     // Golden-ratio style low-discrepancy sequence: even cover, no clumps, any prefix is also evenly spread.
     const G = [0.8191725134, 0.6710436067, 0.5497004779, 0.7548776662];
@@ -145,6 +187,8 @@ export class Room {
     })), 500);
   }
 
+  /** Music mode has nothing solid that they could help to place. */
+  showPosts(on: boolean): void { this.posts.visible = on; }
   setDust(count: number): void { this.dust.geometry.setDrawRange(0, Math.min(count, MAX_DUST)); }
 
   dispose(): void { for (const o of this.owned) o.dispose(); }

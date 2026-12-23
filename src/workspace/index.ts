@@ -1,7 +1,7 @@
 import { DirectionalLight, Euler, Group, HemisphereLight, type Light, Quaternion, Vector3 } from 'three';
-import type { FrameContext, ScreenInfo, Side, Vec3, Workspace, WorkspaceItemInfo, World } from '../core/types';
-import { NEUTRAL_EYE, effectiveEye } from '../core/projection';
-import { clamp } from '../core/math';
+import type { FloorShadow, FrameContext, ScreenInfo, Side, Vec3, Workspace, WorkspaceItemInfo, World } from '../core/types';
+import { HAND_Z_NEUTRAL, NEUTRAL_EYE, effectiveEye } from '../core/projection';
+import { clamp, damp } from '../core/math';
 import { type BuildInput, type ModelAsset, buildAsset } from './build';
 import { Decor } from './decor';
 import { createEnvironment } from './environment';
@@ -13,10 +13,12 @@ import { Model, STYLES, type StyleName } from './model';
 import { Warmup } from './warmup';
 import { SAMPLE_NAMES, SAMPLE_TILT, type SampleKind, buildSample } from './samples';
 
-const HOME_Z = -3.5;
+/** As deep as the hands are: near enough to the glass that both eyes, which see the flat screen there, do not object much. */
+const HOME_Z = HAND_Z_NEUTRAL;
 /** Files open in a three-quarter view: seen straight on, a CAD part is just a rectangle. */
 const FILE_TILT = [0.24, -0.5, 0] as const;
-const HISTORY = 60;
+const HISTORY = 60, SIZE = new Vector3();
+const SHADOWS = 4, NO_SHADOW: FloorShadow = { x: 0, z: 0, across: 1, along: 1, dark: 0 };
 /** deleted models kept in memory for undo, in triangles */
 const TRASH_TRIANGLES = 6e6;
 
@@ -101,16 +103,37 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
       if (!this.bodies.length && !this.jobs) this.sample('reactor', false);
     }
   }
-  exit(): void { this.interactor.releaseAll(); this.root.visible = false; }
+  exit(): void { this.interactor.releaseAll(); this.root.visible = false; this.world.setShadows?.([]); }
+  /** What casts a shadow, straight below it, wider and weaker the higher it floats: the floor has room for four, so held and selected models come first, then the latest. Each keeps its
+   *  place while it fades in or out. */
+  private readonly cast: { body: Model | null; dark: number }[] = Array.from({ length: SHADOWS }, () => ({ body: null, dark: 0 }));
+  private shadows(dt: number): FloorShadow[] {
+    const { cast, bodies } = this, chosen: Model[] = [];
+    const take = (b: Model) => { if (chosen.length < SHADOWS && !chosen.includes(b)) chosen.push(b); };
+    for (const b of bodies) if (b.held) take(b);
+    for (const b of bodies) if (b === this.selected) take(b);
+    for (let i = bodies.length - 1; i >= 0; i--) take(bodies[i]);
+    for (const b of chosen) if (!cast.some((c) => c.body === b)) { const free = cast.find((c) => !c.body); if (free) { free.body = b; free.dark = 0; } }
+    return cast.map((c) => {
+      const b = c.body;
+      if (!b) return NO_SHADOW;
+      c.dark += ((chosen.includes(b) ? 1 : 0) - c.dark) * damp(8, dt);
+      if (c.dark < 0.02 && !chosen.includes(b)) { c.body = null; return NO_SHADOW; }
+      const wh = worldHalf(b, SIZE), up = Math.max(0, b.position.y - wh.y + this.screen.height / 2);
+      return { x: b.position.x, z: b.position.z, across: wh.x + 0.25 * up, along: wh.z + 0.25 * up, dark: (0.8 * c.dark) / (1 + 0.5 * up) };
+    });
+  }
 
   update(ctx: FrameContext): void {
     const { dt, tracking } = ctx;
     this.time = ctx.time;
     this.screen = ctx.screen;
     effectiveEye(tracking.head.eye, ctx.settings.parallax, this.eye);
+    effectiveEye(tracking.head.seat ?? NEUTRAL_EYE, ctx.settings.parallax, this.interactor.seat);
     this.interactor.update(tracking.hands, this.eye, ctx.screen, ctx.uiCapture, dt);
     for (const m of this.bodies) m.update(dt, ctx.time);
     for (const m of this.leaving) m.update(dt, ctx.time);
+    this.world.setShadows?.(this.shadows(dt));
     this.decor.update(this.bodies, this.selected, this.eye, ctx.screen, ctx.time, dt);
     const del = this.interactor.deleteTarget;
     this.decor.deleting.update(del ? this.interactor.deleteProgress : null, del?.position ?? null, 1.25, ctx.time, dt);
@@ -227,7 +250,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
   private freeSpot(radius: number): Vector3 {
     const hw = this.screen.width / 2, hh = this.screen.height / 2;
     let best = new Vector3(0, 0, HOME_Z), score = -Infinity;
-    if (this.bodies.length) for (const z of [HOME_Z, -4.6, -6, -7.5]) for (const x of [0, -0.6, 0.6, -0.95, 0.95]) for (const y of [0, 0.45, -0.45]) {
+    if (this.bodies.length) for (const z of [HOME_Z, -3.6, -4.8, -6]) for (const x of [0, -0.6, 0.6, -0.95, 0.95]) for (const y of [0, 0.45, -0.45]) {
       const p = new Vector3(x * hw, y * hh, z);
       let gap = Infinity;
       for (const b of this.bodies) {

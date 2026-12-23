@@ -1,18 +1,21 @@
-/** Pure gesture -> parameter functions. No state, no Three.js. */
+/** Pure gesture -> parameter functions. No Three.js, and no state but the seat. */
 import type { ScaleName, ScreenInfo, Vec3, ViewName } from '../core/types';
 import { clamp, invLerp, lerp, remap, smoothstep } from '../core/math';
-import { HAND_Z_NEUTRAL, NEUTRAL_EYE, unprojectNeutral } from '../core/projection';
+import { effectiveEye, HAND_Z_NEUTRAL, NEUTRAL_EYE, unprojectFrom } from '../core/projection';
 import { softSnap } from '../core/scales';
 
-/** World -> "stage" coordinates: what the point covers on the glass from the neutral eye, -1..1 at the window edges.
+/** Where hands are put into the room from: the user's seat, or straight ahead with the camera picture. Set once per frame. */
+const seat: Vec3 = { ...NEUTRAL_EYE };
+export const setSeat = (at: Readonly<Vec3> | undefined, parallax: number): void => { effectiveEye(at ?? NEUTRAL_EYE, parallax, seat); };
+/** World -> "stage" coordinates: what the point covers on the glass from the seat, -1..1 at the window edges.
  *  Independent of depth and of head parallax, so pitch does not drift when the user leans or pushes a hand in. */
 export function toStage(p: Vec3, s: ScreenInfo, out: { x: number; y: number }): void {
-  const k = NEUTRAL_EYE.z / Math.max(0.5, NEUTRAL_EYE.z - p.z);
-  out.x = (p.x * k * 2) / s.width;
-  out.y = (p.y * k * 2) / s.height;
+  const k = seat.z / Math.max(0.5, seat.z - p.z);
+  out.x = ((seat.x + (p.x - seat.x) * k) * 2) / s.width;
+  out.y = ((seat.y + (p.y - seat.y) * k) * 2) / s.height;
 }
 export const fromStage = (x: number, y: number, z: number, s: ScreenInfo, out: Vec3): Vec3 =>
-  unprojectNeutral((x * s.width) / 2, (y * s.height) / 2, z, out);
+  unprojectFrom(seat, (x * s.width) / 2, (y * s.height) / 2, z, out);
 
 /** Where the user sees a world point in the window, in CSS pixels from the top-left corner. */
 export function toPx(p: Vec3, eye: Vec3, s: ScreenInfo, out: { x: number; y: number }): void {

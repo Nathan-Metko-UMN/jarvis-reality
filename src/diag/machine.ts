@@ -2,14 +2,14 @@ import type { Tracker } from '../core/types';
 import type { Flat, LogHeader } from './format';
 
 /** What electron/main.cjs tells about the machine (event 'jarvis:host'). */
-export interface HostInfo { hz?: number; ratio?: number; processor?: string; memoryGB?: number; battery?: boolean; windows?: string; electron?: string; lastExit?: string }
+export interface HostInfo { /** the window is on the screen of a laptop */ lid?: boolean; hz?: number; ratio?: number; processor?: string; memoryGB?: number; battery?: boolean; windows?: string; electron?: string; lastExit?: string }
 export const host: HostInfo = {};
 globalThis.addEventListener?.('jarvis:host', e => { Object.assign(host, (e as CustomEvent<HostInfo>).detail); });
 
 let graphics = '';
-export function describeMachine(gl: WebGL2RenderingContext | WebGLRenderingContext, tracker: Tracker, diagnostics: Readonly<{ delegate: string; cameraFps: number; width: number; height: number }>): LogHeader {
+export function describeMachine(gl: WebGL2RenderingContext | WebGLRenderingContext, tracker: Tracker, diagnostics: Readonly<{ delegate: string; cameraFps: number; width: number; height: number; tilt: number }>): LogHeader {
   if (!graphics) { const x = gl.getExtension('WEBGL_debug_renderer_info'); graphics = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''); }
-  const { hz, ratio, processor, memoryGB, battery, windows, electron, lastExit } = host, k = devicePixelRatio;
+  const { lid, hz, ratio, processor, memoryGB, battery, windows, electron, lastExit } = host, k = devicePixelRatio;
   const app: Flat = { electron: electron ?? '' }, computer: Flat = { graphics, cores: navigator.hardwareConcurrency, memoryGB: memoryGB ?? (navigator as any).deviceMemory ?? 0 };
   if (lastExit) app.lastExit = lastExit;
   if (processor) computer.processor = processor;
@@ -17,8 +17,8 @@ export function describeMachine(gl: WebGL2RenderingContext | WebGLRenderingConte
   if (battery !== undefined) computer.battery = battery;
   return {
     app, computer,
-    screen: { display: `${Math.round(screen.width * k)}x${Math.round(screen.height * k)}`, ratio: ratio ?? k, hz: hz ?? 0, window: `${innerWidth}x${innerHeight}`, fullscreen: !!document.fullscreenElement },
-    camera: { width: diagnostics.width, height: diagnostics.height, fps: Math.round(diagnostics.cameraFps * 10) / 10, delegate: diagnostics.delegate, status: tracker.status.kind, format: pictureFormat(tracker.video) },
+    screen: { display: `${Math.round(screen.width * k)}x${Math.round(screen.height * k)}`, ratio: ratio ?? k, hz: hz ?? 0, laptop: lid ?? false, window: `${innerWidth}x${innerHeight}`, fullscreen: !!document.fullscreenElement },
+    camera: { width: diagnostics.width, height: diagnostics.height, fps: Math.round(diagnostics.cameraFps * 10) / 10, delegate: diagnostics.delegate, tilt: diagnostics.tilt, status: tracker.status.kind, format: pictureFormat(tracker.video) },
   };
 }
 let format = '', formatOf: HTMLVideoElement | null = null;

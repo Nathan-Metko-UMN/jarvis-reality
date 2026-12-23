@@ -3,7 +3,7 @@ import type { FrameContext, ModeName, ScreenInfo, Settings, TrackingLoad, Vec3, 
 import { clamp, damp, smoothstep } from '../core/math';
 import { effectiveEye, ROOM_DEPTH } from '../core/projection';
 import { Backdrop, EXPOSURE } from './backdrop';
-import { createUniforms, CYAN } from './shared';
+import { createUniforms, CYAN, SHADES } from './shared';
 import { createEnvironment } from './env';
 import { type Chip, chipKind, type Limits, ResolutionGovernor } from './governor';
 import { HandRenderer } from './hands';
@@ -145,9 +145,17 @@ export function createWorld(canvas: HTMLCanvasElement): World & { readonly diagn
 
     pulse(at, strength, color = 0x35e0ff) { if (!disposed) pulses.trigger(at, strength, color); },
 
-    setMode(next) { if (next !== mode) { mode = next; governor.allow(smoothEdges()); applySize(); } },
+    setMode(next) { if (next !== mode) { mode = next; room.showPosts(mode === 'workspace'); governor.allow(smoothEdges()); applySize(); } },
 
     setLoad(next) { load = next; },
+
+    setShadows(list) {
+      for (let i = 0; i < SHADES; i++) {
+        const s = list[i];
+        u.uDark.value.setComponent(i, s ? s.dark : 0);
+        if (s) u.uShade.value[i].set(s.x, s.z, s.across, s.along);
+      }
+    },
 
     update(ctx) {
       if (disposed) return;

@@ -91,9 +91,11 @@ export interface ArmState {
 
 export interface HeadState {
   present: boolean;
-  /** Midpoint between the eyes in world space (units of 10 cm), smoothed.
-   *  Neutral about (0, 0, 6). Eases back to neutral when the face is lost. */
+  /** Where the scene is drawn from: the eyes, in units of 10 cm from the middle of the picture, smoothed. (0, 0, 6) until somebody
+   *  is seen. When the face is lost it stays for some seconds, then goes back to where the user sat. */
   eye: Vec3;
+  /** Where the eyes are when the user sits still, without jumps. Hands are put into the room as seen from here. Missing: straight ahead. */
+  seat?: Vec3;
   /** radians; + yaw = user turned to their right, + pitch = looking up */
   yaw: number; pitch: number; roll: number;
   mouthOpen: number;
@@ -119,6 +121,8 @@ export type TrackerStatus =
   | { kind: 'simulated' }
   | { kind: 'error'; message: string; code: 'no-camera' | 'denied' | 'busy' | 'model' | 'unknown' };
 
+/** What recentring did. 'same': the view needs no such help, because it is drawn from the measured place anyway. */
+export type Recentred = 'nobody' | 'same' | 'set';
 export interface Tracker {
   readonly status: TrackerStatus;
   /** Live, mutable: read it inside update(), do not retain nested references across frames. */
@@ -132,8 +136,8 @@ export interface Tracker {
   listCameras(): Promise<{ id: string; label: string }[]>;
   /** Call once per render frame BEFORE anything reads `frame`: interpolates, filters, sets edge flags. */
   update(dt: number, nowMs: number): void;
-  /** Take the user's current head position as neutral (straight-on). */
-  recenter(): void;
+  /** The user sits here now. */
+  recenter(): Recentred;
   configure(s: Settings, screen: ScreenInfo): void;
   onStatus(cb: (s: TrackerStatus) => void): () => void;
 }
@@ -142,7 +146,17 @@ export interface Tracker {
 export interface TrackingLoad { loading: boolean; resultFps: number; cameraFps: number; latencyMs: number }
 
 /** Physical screen size in world units (10 cm). */
-export interface ScreenInfo { width: number; height: number; pxWidth: number; pxHeight: number }
+/** Place on the floor, half sizes and darkness 0..1. */
+export interface FloorShadow { x: number; z: number; across: number; along: number; dark: number }
+export interface ScreenInfo {
+  width: number; height: number; pxWidth: number; pxHeight: number;
+  /** Where the camera is, from the middle of the picture: the top edge of the display unless told otherwise. */
+  cameraX?: number; cameraY?: number;
+  /** Height of the whole display. */
+  display?: number;
+  /** It is the screen of a laptop, and the camera is the one in its lid: it looks straight out of the screen. */
+  lid?: boolean;
+}
 
 export interface Settings {
   cameraId: string;
@@ -162,7 +176,7 @@ export interface Settings {
   quality: 'auto' | 'low' | 'medium' | 'high';
   /** The camera (or its driver) already delivers a mirrored picture: everything sideways would be the wrong way round. */
   cameraMirrored: boolean;
-  /** Reverse the head-tracked 3D effect sideways and vertically. Set by the 3D calibration when the user says so. */
+  /** Reverse the head-tracked 3D effect sideways. Set by the 3D calibration when the user says so. */
   headFlip: boolean;
   showCamera: boolean;
   masterVolume: number;
@@ -187,6 +201,10 @@ export interface Settings {
   scaleLocked: boolean;
   /** The camera it was measured with (core/scaleLock.ts); '' = not known. */
   scaleCamera: string;
+  /** Draw the room as if the user sat exactly in front of the middle, for a camera that is not on top of this screen. */
+  centred: boolean;
+  /** Which eye the room is drawn for: the point between both, or the one that is open. */
+  eyes: 'both' | 'left' | 'right';
   seenIntro: boolean;
 }
 
@@ -243,6 +261,8 @@ export interface World {
   applySettings(s: Readonly<Settings>): void;
   /** Told every frame how hand tracking is doing, so rendering can make room for it on a weak GPU. Null: no camera tracking. */
   setLoad(load: Readonly<TrackingLoad> | null): void;
+  /** Soft shadows on the floor of the hologram room, one per model. */
+  setShadows?(list: readonly FloorShadow[]): void;
   dispose(): void;
 }
 

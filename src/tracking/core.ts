@@ -54,19 +54,16 @@ export class TrackingCore {
   }
 
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
-    // Heights count from the middle of the picture, and a mirrored camera turns sideways around: the straight-on place goes along.
-    const up = (screen.height - this.screen.height) / 2, turned = s.cameraMirrored !== this.settings.cameraMirrored;
-    if (up || turned) this.head.reframe(up, turned);
     this.settings = s;
     this.screen = screen;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
-    this.head.configure(s.smoothing, s.headFlip, s.scaleLocked, s.cameraFov);
+    this.head.configure(s, screen);
   }
 
   get view() { return this.viewName; }
   set view(v: ViewName) {
     if (v === this.viewName) return;
-    this.viewName = v;
+    this.viewName = v; this.head.anew();
     this.configure(this.settings, this.screen);
   }
 
@@ -116,7 +113,7 @@ export class TrackingCore {
   }
   pushFace(f: RawFace | null, width: number, height: number, t: number) {
     if (f && this.settings.cameraMirrored) f = unmirrorFace(f);
-    this.head.pushFace(f, width, height, this.settings.cameraFov, this.screen, t);
+    this.head.pushFace(f, width, height, this.settings.cameraFov, t);
     if (f) {
       const eye = this.head.measuredDistance;
       if (eye > 0) this.headDistance = eye / 10;
@@ -137,7 +134,7 @@ export class TrackingCore {
     for (const s of SIDES) {
       // The model loses hands in fast moves and behind the other hand. What they hold must not fall because of that.
       const near = now - this.overlap < HIDDEN_MS, wait = Math.max(grace, this.hands[s].holding ? (near ? HIDDEN_MS : HOLD_MS) : near ? HOLD_MS : 0);
-      this.hands[s].update(dt, now, wait, this.screen, this.head.state.eye, this.viewName === 'ar' ? 0 : this.settings.parallax);
+      this.hands[s].update(dt, now, wait, this.screen, this.head.state.eye, this.viewName === 'ar' ? 0 : this.settings.parallax, this.head.seat);
       this.arms[s].update(dt);
     }
   }

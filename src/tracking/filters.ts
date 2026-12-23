@@ -115,24 +115,39 @@ export class Glide {
  * Place and speed of a slowly moving thing from noisy samples that arrive late, and where it is by now. The slower it moves, the
  * more samples are averaged; the averaging itself costs no delay once it moves steadily. All n values share one speed.
  */
+/** What a filter becomes when its input has this much noise (standard deviation), and gradually below that. */
+export interface Rough { noise: number; calm: number; still: number; brisk: number }
 export class Lead {
   readonly x: Float64Array;
   readonly v: Float64Array;
   private readonly out: Float64Array;
-  private primed = false; private pace = 0; private slowing = 0; private keep = 1;
+  private low = 0; private primed = false; private pace = 0; private slowing = 0; private keep = 1;
   /** calm, quick: seconds averaged at rest and while moving. still, brisk: the speeds between which one becomes the other. */
-  constructor(readonly n: number, public calm: number, public quick: number, private readonly still: number, private readonly brisk: number) {
+  constructor(readonly n: number, public calm: number, public quick: number, private readonly still: number, private readonly brisk: number, private readonly rough?: Rough) {
+    this.p1 = new Float64Array(n); this.p2 = new Float64Array(n); this.bend = new Float64Array(n);
     this.x = new Float64Array(n); this.v = new Float64Array(n); this.out = new Float64Array(n);
   }
-  reset() { this.primed = false; }
+  /** Variance of the noise in the input. Noise bends the course back and forth from one sample to the next; a movement keeps bending the
+   *  same way for a while. So what counts is how much each bend is the opposite of the one before. */
+  private noise = 0; private readonly p1: Float64Array; private readonly p2: Float64Array; private readonly bend: Float64Array; private seen = 0;
+  private listen(p: ArrayLike<number>, dt: number) {
+    const { p1, p2, bend, n, rough } = this; let against = 0;
+    if (!rough) return;
+    for (let i = 0; i < n; i++) { const b = p[i] - 2 * p1[i] + p2[i]; against -= b * bend[i]; bend[i] = b; p2[i] = p1[i]; p1[i] = p[i]; }
+    if (++this.seen < 4) return;
+    this.noise += (against / (4 * n) - this.noise) * (1 - Math.exp(-dt / 0.8));
+  }
+  reset() { this.primed = false; this.seen = 0; }
   push(p: ArrayLike<number>, dt: number) {
+    this.listen(p, dt);
     const { n, x, v } = this;
     if (!this.primed) { for (let i = 0; i < n; i++) x[i] = p[i]; v.fill(0); this.pace = this.slowing = 0; this.keep = 1; this.primed = true; return; }
     let off = 0;
     for (let i = 0; i < n; i++) off += (p[i] - x[i] - v[i] * dt) ** 2;
     // A movement shows in the speed so far or, when it begins, in how far off the expectation was.
-    const go = smoothstep(this.still, this.brisk, Math.max(this.pace, Math.sqrt(off) / (dt + 0.06)));
-    const r = Math.exp(-dt / (this.calm * (this.quick / this.calm) ** go)), a = 1 - r * r, b = (1 - r) ** 2;
+    const w = this.rough ? smoothstep(0.3, 1, Math.sqrt(Math.max(0, this.noise)) / this.rough.noise) : 0, more = (a: number, b?: number) => a + ((b ?? a) - a) * w, calm = more(this.calm, this.rough?.calm);
+    const go = smoothstep(this.low = more(this.still, this.rough?.still), more(this.brisk, this.rough?.brisk), Math.max(this.pace, Math.sqrt(off) / (dt + 0.06)));
+    const r = Math.exp(-dt / (calm * (this.quick / calm) ** go)), a = 1 - r * r, b = (1 - r) ** 2;
     let speed = 0, before = 0;
     for (let i = 0; i < n; i++) {
       const e = p[i] - x[i] - v[i] * dt;
@@ -148,7 +163,7 @@ export class Lead {
   /** Where it is `h` seconds after the last sample. Speed is not trusted for long and not at all when hardly any. */
   at(h: number, trust: number): Float64Array {
     const { n, x, v, out, pace, keep } = this;
-    let far = pace > 1e-6 ? trust * (1 - Math.exp(-h / trust)) * smoothstep(this.still * 0.5, this.still * 1.6, pace) : 0;
+    let far = pace > 1e-6 ? trust * (1 - Math.exp(-h / trust)) * smoothstep(this.low * 0.5, this.low * 1.6, pace) : 0;
     if (this.slowing > 0) { const stop = (pace * keep) / this.slowing; far = Math.min(far, h < stop ? h - (h * h) / (2 * stop) : stop / 2); }
     for (let i = 0; i < n; i++) out[i] = x[i] + v[i] * keep * far;
     return out;

@@ -17,6 +17,38 @@ function describe(e: unknown): CameraError {
   }
 }
 
+/** What Windows may do to the picture of a newer laptop's camera before any app gets it. Framing crops the picture around the
+ *  face, so a head that moves seems to stand still; the other one draws new eyes. */
+const EFFECTS = { faceFraming: 'Automatic framing', eyeGazeCorrection: 'Eye contact' } as const;
+type Effect = keyof typeof EFFECTS;
+type State = Partial<Record<Effect, boolean | string>>;
+const isOn = (v: unknown) => v === true || (typeof v === 'string' && v !== 'off' && v !== 'none');
+/** Names of the effects that are still on. */
+export function cameraEffects(s: MediaStream | null): string[] {
+  const now = (s?.getVideoTracks()[0]?.getSettings?.() ?? {}) as State;
+  return (Object.keys(EFFECTS) as Effect[]).filter((k) => isOn(now[k])).map((k) => EFFECTS[k]);
+}
+const OWN_BOX = /\blogi|brio|streamcam|lifecam|c9\d\d|razer|kiyo|elgato|facecam|insta360|obsbot|anker|droidcam|virtual|\bobs\b|iphone|android|phone/i;
+const facesUser = (c: { facingMode?: string | string[] } | undefined) => !!c?.facingMode?.includes('user');
+/** Whether this may be the camera in the frame of a laptop. It is one unless something speaks against it: few drivers tell. */
+export async function maybeInLid(s: MediaStream | null): Promise<boolean> {
+  const track = s?.getVideoTracks()[0];
+  if (!track || facesUser(track.getCapabilities?.())) return true;
+  if (OWN_BOX.test(track.label)) return false;
+  const own = track.getSettings?.().deviceId, all = (await globalThis.navigator?.mediaDevices?.enumerateDevices?.().catch(() => [])) ?? [];
+  return !all.some((d) => d.kind === 'videoinput' && d.deviceId !== own && facesUser((d as InputDeviceInfo).getCapabilities?.()));
+}
+/** Asks for the picture as it is. A camera that knows nothing of this, or refuses, is used all the same. */
+async function honest(s: MediaStream): Promise<MediaStream> {
+  const track = s.getVideoTracks()[0], can = (track?.getCapabilities?.() ?? {}) as Partial<Record<Effect, unknown[]>>, now = (track?.getSettings?.() ?? {}) as State;
+  for (const k of Object.keys(EFFECTS) as Effect[]) {
+    const off = can[k]?.find((v) => !isOn(v));
+    // Together with others, one refusal would undo all.
+    if (isOn(now[k]) && off !== undefined) await track.applyConstraints({ advanced: [{ [k]: off } as MediaTrackConstraintSet] }).catch(() => {});
+  }
+  return s;
+}
+
 export async function openCamera(deviceId?: string): Promise<MediaStream> {
   const media = globalThis.navigator?.mediaDevices;
   if (!media?.getUserMedia) throw new CameraError('no-camera', 'This system offers no camera access.');
@@ -29,7 +61,7 @@ export async function openCamera(deviceId?: string): Promise<MediaStream> {
   attempts.push({ audio: false, video: deviceId ? { deviceId: { ideal: deviceId } } : true });
   let last: unknown;
   for (const c of attempts) {
-    try { return await media.getUserMedia(c); } catch (e) {
+    try { return await honest(await media.getUserMedia(c)); } catch (e) {
       last = e;
       // Only wrong constraints or a vanished device are worth another attempt.
       if (!['OverconstrainedError', 'NotFoundError'].includes((e as DOMException)?.name)) break;

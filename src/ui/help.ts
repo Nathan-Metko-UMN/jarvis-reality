@@ -14,7 +14,7 @@ const CARDS: Record<Exclude<Tab, 'keys'>, [PictureName, string, string][]> = {
     ['explode', 'Explode', 'Rest both open hands beside the selected model for a moment, then pull them apart.'],
     ['doublePinch', 'Change style', 'Pinch a model twice quickly: original, hologram, wireframe.'],
     ['remove', 'Delete', 'Hold a still thumbs down on a model until the ring is full.'],
-    ['look', 'Look around', 'In the hologram room, move your head sideways, closer or back to see past a model. Press C to set it up and lock the real scale.'],
+    ['look', 'Look around', 'In the hologram room, move your head sideways, closer or back to see past a model. Close one eye for the deepest effect. Press C to set it up and lock the real scale.'],
   ],
   swipes: [
     ['swipeSide', 'Swipe one hand', 'Swing your open hand quickly to one side, about 12 inches. In Workspace that opens Music.'],
@@ -47,7 +47,7 @@ const CARDS: Record<Exclude<Tab, 'keys'>, [PictureName, string, string][]> = {
 };
 const KEYS: [string, [string[], string][]][] = [
   ['Mouse mode', [[['Left button'], 'Pinch: grab and move'], [['Right button'], 'Fist'], [['Wheel'], 'Nearer or further'], [['Shift'], 'Both hands, mirrored: resize and turn'], [['Button + Ctrl'], 'Turn what you hold on the spot'], [['Alt'], 'Move your head']]],
-  ['Everywhere', [[['Tab'], 'Switch between Workspace and Music'], [['V'], 'Camera picture on or off'], [['R'], 'Recenter the view'], [['C'], '3D calibration: window effect and real scale'], [['H'], 'Show or hide this help'], [['F11', 'F'], 'Full screen'], [['Ctrl + O'], 'Open 3D files'], [['L'], 'Save the test log'], [['P'], 'Show or hide the speed line'], [['Esc'], 'Close panels']]],
+  ['Everywhere', [[['Tab'], 'Switch between Workspace and Music'], [['V'], 'Camera picture on or off'], [['R'], 'I sit here now: for a camera on a monitor or beside the screen'], [['C'], '3D calibration: window effect and real scale'], [['H'], 'Show or hide this help'], [['F11', 'F'], 'Full screen'], [['Ctrl + O'], 'Open 3D files'], [['L'], 'Save the test log'], [['P'], 'Show or hide the speed line'], [['Esc'], 'Close panels']]],
   ['Music', [[['1', '8'], 'Pick an instrument'], [['Shift + 1', '6'], 'Record or mute a loop'], [['F1', 'F6'], 'The same loops'], [['Space'], 'Start or stop the beat'], [['T'], 'Tap the tempo']]],
   ['Workspace', [[['Ctrl + Z'], 'Undo'], [['Space'], 'Stop or continue the sound'], [['Del'], 'Delete the selected model']]],
 ];

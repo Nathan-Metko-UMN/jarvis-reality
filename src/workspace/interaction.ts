@@ -547,10 +547,12 @@ export class Interactor {
     return s;
   }
 
+  /** The place from which hands are put into the room. What they can reach on the screen, a model may keep. */
+  readonly seat: Vec3 = { ...NEUTRAL_EYE };
   private keepInView(b: Body, s: Settle): void {
-    const away = (NEUTRAL_EYE.z - s.p1.z) / NEUTRAL_EYE.z, wh = worldHalf(b, v1), k = s.s1 / b.size;
+    const { seat } = this, away = (seat.z - s.p1.z) / seat.z, wh = worldHalf(b, v1), k = s.s1 / b.size, cx = seat.x * (1 - away), cy = seat.y * (1 - away);
     const lx = reachable(this.screen.width / 2, wh.x * k, away), ly = reachable(this.screen.height / 2, wh.y * k, away);
-    s.p1.x = clamp(s.p1.x, -lx, lx); s.p1.y = clamp(s.p1.y, -ly, ly);
+    s.p1.x = clamp(s.p1.x, cx - lx, cx + lx); s.p1.y = clamp(s.p1.y, cy - ly, cy + ly);
   }
 
   // ───────────── holding ─────────────
@@ -749,9 +751,9 @@ export class Interactor {
       if (v.x || v.y || v.z) {
         b.position.addScaledVector(v, dt);
         v.multiplyScalar(k);
-        const wh = worldHalf(b, v1), away = (NEUTRAL_EYE.z - b.position.z) / NEUTRAL_EYE.z, lx = reachable(hx, wh.x, away), ly = reachable(hy, wh.y, away);
-        bounce(b.position, v, 'x', -lx, lx, dt);
-        bounce(b.position, v, 'y', -ly, ly, dt);
+        const { seat } = this, wh = worldHalf(b, v1), away = (seat.z - b.position.z) / seat.z, cx = seat.x * (1 - away), cy = seat.y * (1 - away), lx = reachable(hx, wh.x, away), ly = reachable(hy, wh.y, away);
+        bounce(b.position, v, 'x', cx - lx, cx + lx, dt);
+        bounce(b.position, v, 'y', cy - ly, cy + ly, dt);
         bounce(b.position, v, 'z', -ROOM_DEPTH + Math.min(3, wh.z) + 0.2, 0.6, dt);
         if (v.lengthSq() < 0.0025) v.set(0, 0, 0);
       }

@@ -3,7 +3,7 @@ import { clamp } from './math';
 /** Where a user sits by default: 60 cm straight in front of the screen. */
 export const NEUTRAL_EYE: Readonly<Vec3> = { x: 0, y: 0, z: 6 };
 /** The hologram room is an open box behind the glass, from z = 0 to z = -ROOM_DEPTH. */
-export const ROOM_DEPTH = 12;
+export const ROOM_DEPTH = 8;
 /** Comfortable hand distance maps here; objects are placed around this depth. */
 export const HAND_Z_NEUTRAL = -2.5;
 export const HAND_Z_MIN = -8;
@@ -11,9 +11,10 @@ export const HAND_Z_MAX = 1.5;
 
 /** Eye position actually used for rendering. The World camera AND the tracker's cursor must both use this. */
 export function effectiveEye(eye: Vec3, parallax: number, out: Vec3 = { x: 0, y: 0, z: 0 }): Vec3 {
-  out.x = clamp(eye.x * parallax, -8, 8);
-  out.y = clamp(eye.y * parallax, -6, 6);
-  out.z = clamp(NEUTRAL_EYE.z + (eye.z - NEUTRAL_EYE.z) * Math.min(1, parallax), 2.8, 18); // as far as a face is measured
+  const k = Math.min(1, parallax); // more than 1 exaggerates movements only, which the tracker does: it knows where the user sits
+  out.x = clamp(eye.x * k, -8, 8);
+  out.y = clamp(eye.y * k, -6, 6);
+  out.z = clamp(NEUTRAL_EYE.z + (eye.z - NEUTRAL_EYE.z) * k, 2.8, 18); // as far as a face is measured
   return out;
 }
 /** World point -> normalised screen position (0..1, origin top-left), seen from `eye`. */
@@ -25,6 +26,12 @@ export function projectToScreen(p: Vec3, eye: Vec3, s: ScreenInfo): { x: number;
 export function unprojectNeutral(sx: number, sy: number, z: number, out: Vec3 = { x: 0, y: 0, z: 0 }): Vec3 {
   const k = (NEUTRAL_EYE.z - z) / NEUTRAL_EYE.z;
   out.x = sx * k; out.y = sy * k; out.z = z;
+  return out;
+}
+/** The same, seen from another place. */
+export function unprojectFrom(eye: Readonly<Vec3>, sx: number, sy: number, z: number, out: Vec3): Vec3 {
+  const k = (eye.z - z) / eye.z;
+  out.x = eye.x + (sx - eye.x) * k; out.y = eye.y + (sy - eye.y) * k; out.z = z;
   return out;
 }
 /** Size in world units (on z = 0) of a camera picture that covers the whole screen without distortion. */

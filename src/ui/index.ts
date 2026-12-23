@@ -73,7 +73,11 @@ export function createUI(deps: UIDeps): UI {
       // Without a model in it the workspace gets everything: it knows what to say about each kind of file.
       deps.workspace.loadFiles(models ? usable : files).catch(e => sh.toast(String(e?.message ?? e), 'error')).finally(toasts.clearProgress);
     },
-    recenter() { deps.tracker.recenter(); sh.toast('Centred on where you are now.', 'success'); },
+    recenter() {
+      const r = deps.tracker.recenter();
+      if (r === 'nobody') sh.toast('No face in view. Look at the camera and try again.', 'error');
+      else sh.toast(r === 'same' ? 'The view already follows where you really are. Press C if it looks wrong.' : 'The view is set for where you sit now.', r === 'same' ? undefined : 'success');
+    },
     toggleHelp(v = !helpOpen) { sh.closePanel(); helpOpen = v; if (v) toasts.hush(); if (v) help.show(deps.getMode(), deps.tracker.status.kind === 'simulated'); layout(); },
     togglePanel(panel, opener) {
       const same = open?.panel === panel;

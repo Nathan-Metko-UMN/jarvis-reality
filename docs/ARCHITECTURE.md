@@ -34,7 +34,7 @@ Worklets are bundled with `import url from './x.worklet.ts?worker&url'`, then `c
 ## Main process (`electron/main.cjs`)
 
 Serves `dist/` as `app://jarvis`, without a preload script. It talks to the page with DOM events:
-`jarvis:host` (screen rate, battery, processor), `jarvis:hidden` / `jarvis:shown`, `jarvis:saved`, `jarvis:process-gone`.
+`jarvis:host` (screen rate, battery, processor, and `lid`: the window is on the screen of a laptop), `jarvis:hidden` / `jarvis:shown`, `jarvis:saved`, `jarvis:process-gone`.
 Downloads are saved without a dialog (`core/save.ts`): `.wav` to Music/Jarvis Reality, logs to Downloads.
 On closing it asks `window.__jarvisHost` first, so that a running recording is saved.
 

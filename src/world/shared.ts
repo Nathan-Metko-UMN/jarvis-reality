@@ -6,6 +6,8 @@ export const CYAN = new THREE.Color(0x35e0ff);
 /** Packed floats: light without alpha in half the memory of half floats, which is what an integrated chip runs out of first. */
 export const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, generateMipmaps: false, stencilBuffer: false } as const;
 
+/** models with a shadow, at most four because their strengths share one vector */
+export const SHADES = 4;
 /** One uniform set shared by reference between all world materials: written once per frame. */
 export function createUniforms() {
   return {
@@ -25,6 +27,8 @@ export function createUniforms() {
     uWave: { value: 0 }, uWaveD: { value: 0 },
     /** floor markers under the left and right palm: x, z, alpha, height above the floor 0..1 */
     uMark: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    /** soft shadows of the models on the floor: x, z, half size across, half size along; and how dark, 0 = none */
+    uShade: { value: Array.from({ length: SHADES }, () => new THREE.Vector4()) }, uDark: { value: new THREE.Vector4() },
   };
 }
 export type Uniforms = ReturnType<typeof createUniforms>;

@@ -76,22 +76,23 @@ describe('real scale', () => {
       const right = follow(back, 5, 30, 30, { settings: { scaleLocked: true, cameraFov: fov } }); expect(Math.abs(end(right, 2) - 2)).toBeLessThan(0.25);
     }
   });
-  it('changes camera angle and lock while running without a jump, and keeps the distance when centred again', () => {
+  it('changes camera angle and centring while running without a jump, and keeps the distance when centred again', () => {
     const { core } = follow(back, 5, 30, 30, { settings: { scaleLocked: false } }), { eye } = core.head.state;
     let now = 7500, z = eye.z, most = 0; const run = (n: number) => { for (let i = 0; i < n; i++) { now += 1000 / 60; core.head.update(1 / 60, now); most = Math.max(most, Math.abs(eye.z - z)); z = eye.z; } };
-    core.head.configure(0.45, false, true, FOV); run(10); core.head.configure(0.45, false, true, FOV - 12); run(15); expect(most).toBeLessThan(0.25);
+    const set = (o: object) => core.configure({ ...DEFAULT_SETTINGS, cameraFov: FOV, ...o }, SCREEN); set({ centred: true }); run(10); set({ centred: true, cameraFov: FOV - 12 }); run(15); expect(most).toBeLessThan(0.25);
     const before = core.head.reading.absolute.z; core.head.recenter(); expect(core.head.reading.absolute.z).toBe(before);
   });
   it('leaves the drawn eye as it is at a strength of 1', () => {
     const e = effectiveEye({ x: 1, y: -0.5, z: 4.4 }, 1); expect([e.x, e.y, e.z]).toEqual([1, -0.5, 4.4]);
   });
-  it('keeps straight on where it is when the screen size or the mirroring is corrected', () => {
+  it('follows when the screen size or the mirroring is corrected', () => {
     const { core } = follow(() => [0.05, 0, 0], 4, 30, 30), { eye } = core.head.state, base = { ...DEFAULT_SETTINGS, cameraFov: FOV }; core.head.recenter();
     let now = 6500; const rng = new Rng(3);
     const sit = () => { for (let i = 0; i < 90; i++) { now += 1000 / 60; if (i % 2 === 0) core.pushFace(face(0.05, 0.12, 0.6, rng, 0), CW, CH, now); core.update(1 / 60, now); } };
-    sit(); expect(Math.abs(eye.x)).toBeLessThan(0.1);
-    core.configure(base, { ...SCREEN, width: SCREEN.width * 1.8, height: SCREEN.height * 1.8 }); sit(); expect(Math.hypot(eye.x, eye.y)).toBeLessThan(0.15);
-    core.configure({ ...base, cameraMirrored: true }, SCREEN); sit(); expect(Math.hypot(eye.x, eye.y)).toBeLessThan(0.15);
+    const y = SCREEN.cameraY! + 1.2, k = 1.8; sit(); expect(Math.hypot(eye.x - 0.5, eye.y - y)).toBeLessThan(0.1);
+    core.configure(base, { ...SCREEN, width: SCREEN.width * k, height: SCREEN.height * k, cameraY: SCREEN.cameraY! * k }); sit(); expect(Math.hypot(eye.x - 0.5, eye.y - SCREEN.cameraY! * k - 1.2)).toBeLessThan(0.15);
+    core.configure({ ...base, cameraMirrored: true }, SCREEN); sit(); expect(Math.hypot(eye.x + 0.5, eye.y - y)).toBeLessThan(0.15);
+    core.configure({ ...base, centred: true }, SCREEN); core.head.recenter(); sit(); expect(Math.hypot(eye.x, eye.y)).toBeLessThan(0.1);
   });
   it('belongs to one camera', () => {
     const s = createSettings(null), said: string[] = []; let id = ''; const check = guardScale(s, () => id, t => said.push(t));

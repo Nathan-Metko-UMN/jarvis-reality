@@ -14,7 +14,7 @@ export function createTopbar(sh: Shell, openSettings: () => void, stopRecording:
   const fps = h('span'), status = h('div', { class: 'status', role: 'img' }, h('i'), fps);
   const toggleAr = () => { const k = arKey(deps.getMode()); settings.set({ [k]: !settings.value[k] }); };
   const ar = button({ icon: 'camera', title: 'Camera picture on or off (V)', onclick: toggleAr });
-  const centre = button({ icon: 'recenter', title: 'Recenter the view on where you sit now (R)', onclick: () => sh.recenter() });
+  const centre = button({ icon: 'recenter', title: 'I sit here now (R)', onclick: () => sh.recenter() });
   const depth = button({ icon: 'depth', title: '3D calibration: fit the view to you (C)', class: 'for-workspace', onclick: () => sh.calibrate3d() });
   const gear = button({ icon: 'settings', title: 'Settings', onclick: openSettings });
   const quit = deps.quit ? button({ icon: 'close', title: 'Quit', onclick: () => deps.quit!() }) : null;

@@ -102,7 +102,7 @@ export function createSimTracker(): SimTracker {
       if (mouse) pushMouse(mouse, dt);
       core.update(dt, clock);
     },
-    recenter() { core.head.recenter(); },
+    recenter() { return core.head.recenter(); },
     configure(s: Settings, screen: ScreenInfo) { core.configure(s, screen); },
     onStatus(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
 

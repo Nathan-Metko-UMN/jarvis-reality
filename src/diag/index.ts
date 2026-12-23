@@ -12,7 +12,7 @@ const NUMBERS = ['gap', 'work', ...PARTS] as const;
 /** pictures, drawn, camera: per second. gap: between pictures, work: all our code in one, the rest: its parts; in ms.
  *  results, faces, arms: model results per second. latency: age of a hand result on arrival, handsMs: time its model took; ms. left, right: % of pictures with that hand. width, height, samples: size
  *  and edge smoothing of what is really drawn, gpuMs: time the graphics chip needs for it.
- *  faceLatency, faceMs: the same for the face. face: % of pictures with a face. eyeX, eyeY, eyeZ: where the scene was drawn from (10 cm units, straight on = 0, 0, 6),
+ *  faceLatency, faceMs: the same for the face. face: % of pictures with a face. eyeX, eyeY, eyeZ: where the scene was drawn from (10 cm units from the middle of the picture: right, up, distance),
  *  after parallax: the strength of the head effect that was really applied, 0 with the camera picture behind the scene.
  *  headLag: ms the tracker thinks the picture is behind the head, headShown: 0..1, how much of the effect it lets through at that lag.
  *  away: the window is minimised or the start screen interrupts the mode; pictures are rare then on purpose. */

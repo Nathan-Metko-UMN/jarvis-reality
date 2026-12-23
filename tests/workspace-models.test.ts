@@ -113,6 +113,16 @@ describe('workspace', () => {
     open(); ws.enter(); await until(() => ws.items().length === 1); expect(ws.items()[0]).toMatchObject({ name: 'Arc Reactor', selected: true });
     ws.removeSelected(); ws.exit(); ws.enter(); await new Promise((r) => setTimeout(r, 50)); expect(ws.items()).toHaveLength(0);
   });
+  it('the held model has a shadow however many there are, and none jumps', async () => {
+    open(); const casts: { x: number; z: number; dark: number }[][] = []; (ws as any).world.setShadows = (l: any[]) => casts.push(l.map((s) => ({ ...s })));
+    ws.enter(); await until(() => ws.items().length === 1); for (let i = 0; i < 5; i++) ws.duplicateSelected();
+    const u = new FakeUser(), all = (ws as any).bodies, first = all[0], has = (m: any) => casts.at(-1)!.some((s) => s.dark > 0.1 && Math.hypot(s.x - m.position.x, s.z - m.position.z) < 1e-6);
+    ws.select(all[5].id); run(u, 90); expect(all).toHaveLength(6); expect(has(all[5])).toBe(true); expect(has(first)).toBe(false);
+    casts.length = 0; first.held = 1; const hold = () => { first.held = 1; };
+    for (let i = 0; i < 90; i++) { hold(); const s = (ws as any).shadows(1 / 60); casts.push(s.map((c: any) => ({ ...c }))); }
+    expect(has(first)).toBe(true); expect(has(all[5])).toBe(true);
+    for (let i = 1; i < casts.length; i++) casts[i].forEach((s, k) => expect(Math.abs(s.dark - casts[i - 1][k].dark)).toBeLessThan(0.15));
+  });
   it('undoes moves, style, explode, reset, duplicate and delete, in order', async () => {
     open(); ws.enter(); await until(() => ws.items().length === 1);
     const u = new FakeUser(), m = (ws as any).bodies[0], home = m.position.clone();

@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { createFakeAudio } from '../../dev/music-fake-audio';
-import { effectiveEye, projectToScreen } from '../../src/core/projection';
+import { effectiveEye, NEUTRAL_EYE, projectToScreen, unprojectFrom } from '../../src/core/projection';
 import { DEFAULT_SETTINGS, screenInfo } from '../../src/core/settings';
 import type { FrameContext, HandState, InstrumentName, LoopState, ModeName, MusicMode, Settings, Side, Vec3, ViewName, World } from '../../src/core/types';
 import { createMusicMode } from '../../src/music';
@@ -25,7 +25,7 @@ export const W = layout.width, H = layout.height, SIDES: readonly Side[] = ['lef
 const clock = { t: 0 };
 installDom(W, H, () => clock.t * 1000);
 // A 14 inch laptop panel; the window is a little lower than the screen.
-export const SCREEN = screenInfo(14, W, H, 1440, 900);
+export const SCREEN = screenInfo(14, W, H, 1440, 900, { left: 0, top: 0, lid: true });
 
 const makeWorld = () => {
   const camera = new THREE.PerspectiveCamera(); camera.position.z = 6; camera.updateMatrixWorld();
@@ -192,7 +192,10 @@ export class App {
     // Only its settled answer counts, so the filters are given time.
     for (let i = 0; i < 14; i++) { core.pushHands([perfect({ side: h.side, joints: j })], CW, CH, 1000 + i * 33, 1010 + i * 33); core.update(0.033, 1012 + i * 33); }
     const s = core.frame.hands[h.side]; if (!s.present) return { px: NaN, py: NaN, z: 0 };
-    const p = what === 'fist' ? s.palm : what === 'index' ? s.points[8] : s.pinchPoint, q = projectToScreen(p, effectiveEye(this.core.frame.head.eye, this.settings.parallax), SCREEN);
+    const p = what === 'fist' ? s.palm : what === 'index' ? s.points[8] : s.pinchPoint, glass = projectToScreen(p, NEUTRAL_EYE, SCREEN);
+    // This hand was placed for somebody straight ahead; the real one is placed for where the user sits.
+    const room = this.view === 'ar' ? p : unprojectFrom(effectiveEye(this.core.head.seat, this.settings.parallax), (glass.x - 0.5) * SCREEN.width, (0.5 - glass.y) * SCREEN.height, p.z, { x: 0, y: 0, z: 0 });
+    const q = projectToScreen(room, effectiveEye(this.core.frame.head.eye, this.settings.parallax), SCREEN);
     return { px: q.x * W, py: q.y * H, z: p.z };
   }
   private readonly gain: Record<Side, [number, number]> = { left: [0.0004, -0.0004], right: [0.0004, -0.0004] };

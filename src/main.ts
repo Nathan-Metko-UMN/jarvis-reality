@@ -13,6 +13,7 @@ import { createAudioEngine } from './audio';
 import { createMusicMode } from './music';
 import { createUI } from './ui';
 import { stampedName } from './ui/tempo';
+import { cameraEffects, maybeInLid } from './tracking/camera';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const settings = createSettings();
@@ -20,8 +21,13 @@ const camera = createTracker();
 const sim = createSimTracker();
 let tracker: Tracker = sim;
 
+/** The picture on the display. Window borders are the same on three sides; the rest of the height is the title bar. */
+/** The window is on the screen of a laptop; and the camera may be the one in its frame. */
+let panel = false, inLid = true;
+const place = () => { const edge = (outerWidth - innerWidth) / 2, s = screen as Screen & { availLeft?: number; availTop?: number }; return { left: screenX + edge - (s.availLeft ?? 0), top: screenY + outerHeight - innerHeight - edge - (s.availTop ?? 0), lid: panel && inLid }; };
 const measure = (): ScreenInfo =>
-  screenInfo(settings.value.screenInches, innerWidth, innerHeight, screen.width, screen.height);
+  screenInfo(settings.value.screenInches, innerWidth, innerHeight, screen.width, screen.height, place());
+let placed = '';
 let info = measure();
 
 const world = createWorld(canvas);
@@ -34,7 +40,7 @@ for (const m of Object.values(modes)) { world.scene.add(m.root); m.root.visible 
 
 const diag = createDiag({
   version: __APP_VERSION__, settings, save: saveFile,
-  describe: () => describeMachine(world.renderer.getContext(), tracker, camera.diagnostics),
+  describe: () => describeMachine(world.renderer.getContext(), tracker, { ...camera.diagnostics, tilt: camera.head.tilt }),
   probe: () => ({ drawing: world.diagnostics, mode, instrument: music.instrument, away: paused, delegate: camera.diagnostics.delegate, head: tracker === camera ? camera.head : sim.head }),
 });
 watchApp(diag, { camera, sim, music, workspace, ui: document.getElementById('ui')! });
@@ -53,7 +59,7 @@ const activeTracker: Tracker = {
   stop: () => tracker.stop(),
   listCameras: () => camera.listCameras(),
   update: (dt, now) => tracker.update(dt, now),
-  recenter: () => { const { x, y, z } = tracker.frame.head.eye; diag.event('recenter', { x, y, z }); tracker.recenter(); },
+  recenter: () => { const { x, y, z } = tracker.frame.head.eye; const did = tracker.recenter(); diag.event('recenter', { x, y, z, did, tilt: camera.head.tilt }); return did; },
   configure: (s, i) => { camera.configure(s, i); sim.configure(s, i); },
   onStatus: cb => { statusSubs.add(cb); return () => statusSubs.delete(cb); },
 };
@@ -144,7 +150,18 @@ const ui = createUI({
 });
 
 const checkScale = guardScale(settings, () => (tracker === camera && camera.status.kind === 'running' ? openedCamera(camera.video) : ''), text => ui.toast(text));
-camera.onStatus(s => { if (s.kind === 'running') checkScale(); });
+const EFFECTS_SAID = new Set<string>();
+let lookedAt: MediaStream | null = null;
+camera.onStatus(s => {
+  if (s.kind !== 'running') return;
+  checkScale();
+  const stream = camera.video?.srcObject as MediaStream | null;
+  if (stream && stream !== lookedAt) { lookedAt = stream; void maybeInLid(stream).then(yes => { if (stream === lookedAt && yes !== inLid) { inLid = yes; applySettings(); } }); }
+  const on = cameraEffects(camera.video?.srcObject as MediaStream | null).join(' and ');
+  if (!on || EFFECTS_SAID.has(on)) return;
+  EFFECTS_SAID.add(on); diag.event('camera-effects', { on });
+  ui.toast(`Windows changes your camera picture (${on}), so the 3D view cannot follow your head correctly. Turn it off in Windows Settings > Bluetooth & devices > Cameras.`, 'error');
+});
 
 function applySettings() {
   info = measure();
@@ -161,6 +178,7 @@ function applySettings() {
 }
 settings.subscribe(applySettings);
 addEventListener('resize', applySettings);
+addEventListener('jarvis:host', e => { panel = (e as CustomEvent<{ lid?: boolean } | null>).detail?.lid === true; applySettings(); });
 applySettings();
 setMode('workspace');
 addEventListener('pointerdown', () => { if (mode === 'music') void wakeAudio(); });
@@ -186,6 +204,7 @@ function frame(now: number) {
   mark = performance.now();
   ctx.dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   ctx.time += ctx.dt;
+  const spot = `${screenX} ${screenY}`; if (spot !== placed) { if (placed) applySettings(); placed = spot; } // moving a window tells nobody
   const load = tracker === camera ? camera.load() : null;
   timed('tracker', () => tracker.update(ctx.dt, now));
   ctx.tracking = tracker.frame; ctx.settings = effective; ctx.screen = info;

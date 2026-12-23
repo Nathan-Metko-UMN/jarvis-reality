@@ -22,7 +22,11 @@ real distance from the screen, and can then lock the real scale, so that the scr
 Swing an open hand quickly to one side to change pages: Workspace to Music, then from instrument to instrument. Both hands jump
 between Music and Workspace, and one hand up switches the camera picture in Workspace. Settings → **Big swipes** turns this off.
 
-**R** centres the view, **P** shows the speed and **H** shows all gestures.
+**The room looks most real** in full screen (F11), with one eye closed: two eyes can tell that a screen is flat, one cannot. The camera
+has to sit on top of the screen you look at; if it stands elsewhere, turn on Settings → **The camera is not on this screen**. On newer
+laptops, turn off *Automatic framing* and *Eye contact* for the camera in the Windows settings if the app says it could not do that itself.
+
+**R** takes where you sit now as your seat (only needed when the camera is on a monitor or not on this screen), **P** shows the speed and **H** shows all gestures.
 Recordings are saved in your Music folder under *Jarvis Reality*.
 
 ## Something feels slow or wrong?
@@ -40,6 +44,14 @@ npm test         # unit tests
 npm run test:speed      # frame rate and tracking speed of the built app
 npm run test:gestures   # how dependable the gestures are, with simulated hands
 npm run dist     # make the EXEs in release/
+node tests/window/film.mjs                       # the 3D view against a real window, needs Blender: film a drawn head,
+node tests/window/play.mjs mine                  # play it to the app,
+node tests/window/report.mjs mine                # how far off the picture is,
+node tests/window/show.mjs mine=dist             # and see it: tests/out/window/show
+python tests/window/compare.py "mine=My build"    # in millimetres, with a film side by side
 ```
+
+The window test covers a full-screen window on a laptop, and with `FILM=tilted TILT=15` and `play.mjs mine set dist best desk` a camera that looks
+down as on a monitor. The delay of a real camera and screen is not in its numbers; `report.mjs hidden=75 mine` adds 75 ms for them.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Third-party licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

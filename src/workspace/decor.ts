@@ -258,7 +258,7 @@ export class Decor {
         const wh = worldHalf(r, tmp), away = Math.max(0.5, (eye.z - r.position.z) / 6), width = 0.5 * screen.height * away;
         // keep the tag inside the picture: anchor at the upper right corner, slide left near the edge
         const side = (toolbar(screen) * screen.width) / screen.pxWidth, left = eye.x + (0.05 - screen.width / 2 - eye.x) * away;
-        const edge = Math.max(left, eye.x + (screen.width / 2 - side - eye.x) * away - width), top = eye.y + (screen.height / 2 - eye.y) * away - width * 0.3;
+        const edge = Math.max(left, eye.x + (screen.width / 2 - side - eye.x) * away - width), top = eye.y + (0.4 * screen.height - eye.y) * away - width * 0.25; // below the buttons at the top
         this.label.mesh.position.set(Math.min(r.position.x + wh.x * 0.55, edge), Math.min(r.position.y + wh.y + 0.04, top), r.position.z);
         this.label.mesh.scale.setScalar(width);
       }

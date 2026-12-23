@@ -293,7 +293,7 @@ export function createTracker(): CameraTracker {
     },
     get arms() { return arms; },
     set arms(on) { arms = on; },
-    recenter() { core.head.recenter(); },
+    recenter() { return core.head.recenter(); },
     configure(s: Settings, screen: ScreenInfo) { core.configure(s, screen); },
     onStatus(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
     dispose() {

@@ -56,7 +56,7 @@ const ask = (win, code, ms) => Promise.race([win.webContents.executeJavaScript(c
 let lastExit;
 const hostInfo = win => {
   const d = screen.getDisplayMatching(win.getBounds());
-  return { hz: Math.round(d.displayFrequency), ratio: d.scaleFactor, processor: os.cpus()[0]?.model.trim(), memoryGB: Math.round(os.totalmem() / 2 ** 30),
+  return { lid: d.internal === true, hz: Math.round(d.displayFrequency), ratio: d.scaleFactor, processor: os.cpus()[0]?.model.trim(), memoryGB: Math.round(os.totalmem() / 2 ** 30),
     battery: powerMonitor.isOnBatteryPower(), windows: os.release(), electron: process.versions.electron, lastExit };
 };
 
@@ -109,7 +109,9 @@ function createWindow() {
     width: 1440, height: 900, minWidth: 960, minHeight: 600, show: false,
     backgroundColor: '#02060c', title: 'Jarvis Reality', autoHideMenuBar: true,
     icon: path.join(ROOT, 'icon.png'),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      // Lets the page see and switch off Windows' own camera effects.
+      enableBlinkFeatures: 'MediaCaptureCameraControls' },
   });
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -120,7 +122,17 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') { lastExit = d.reason; win.reload(); } });
   win.webContents.on('did-finish-load', () => tell(win, 'host', hostInfo(win)));
   for (const e of ['on-battery', 'on-ac', 'resume']) powerMonitor.on(e, () => { if (!win.isDestroyed()) tell(win, 'host', hostInfo(win)); });
-  win.on('moved', () => tell(win, 'host', hostInfo(win)));
+  // 'moved' comes only after dragging with the mouse; Windows also moves windows itself, as when a monitor is unplugged.
+  let display, later;
+  const moved = () => { clearTimeout(later); later = setTimeout(() => {
+    if (win.isDestroyed()) return;
+    const d = screen.getDisplayMatching(win.getBounds()), now = `${d.id} ${d.internal} ${d.scaleFactor}`;
+    if (now !== display) { display = now; tell(win, 'host', hostInfo(win)); }
+  }, 200); };
+  for (const e of ['move', 'resize', 'maximize', 'unmaximize']) win.on(e, moved);
+  const changes = ['display-added', 'display-removed', 'display-metrics-changed'];
+  for (const e of changes) screen.on(e, moved);
+  win.on('closed', () => { clearTimeout(later); for (const e of changes) screen.off(e, moved); });
   // The page cannot notice being minimised: background throttling is off, so it stays "visible".
   for (const e of ['minimize', 'hide']) win.on(e, () => tell(win, 'hidden'));
   for (const e of ['restore', 'show']) win.on(e, () => tell(win, 'shown'));

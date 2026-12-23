@@ -15,7 +15,9 @@ export const HEAD_CONDITIONS = [[30, 30], [15, 60], [8, 120], [4.7, 210]] as con
 type Path = (s: number) => [number, number, number];
 const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (6 * x - 15)));
 
-/** Eye positions as drawn 60 times a second, next to the true ones, in units of 10 cm from the start position. */
+/** Where the rig's person sits: 12 cm above the camera. */
+const HOME = { x: 0, y: SCREEN.cameraY! + 1.2, z: NEUTRAL_EYE.z };
+/** Eye positions as drawn 60 times a second, next to the true ones, in units of 10 cm from the true start position. */
 export function follow(path: Path, seconds: number, rate: number, delay: number, o: { noise?: number; settings?: Partial<Settings>; seed?: number } = {}) {
   const core = new TrackingCore(false), rng = new Rng(o.seed ?? 5), queue: { at: number; t: number }[] = [], out: { t: number; eye: [number, number, number]; true: [number, number, number] }[] = [];
   core.configure({ ...DEFAULT_SETTINGS, cameraFov: FOV, ...o.settings }, SCREEN); core.head.autoCenter = true;
@@ -27,7 +29,7 @@ export function follow(path: Path, seconds: number, rate: number, delay: number,
     while (queue.length && queue[0].at <= now) { const { t } = queue.shift()!, p = at(t); core.pushFace(face(p[0], 0.12 + p[1], 0.6 + p[2], rng, o.noise ?? 1), CW, CH, t); }
     core.update(1 / 60, now);
     const e = core.frame.head.eye, p = at(now);
-    if (now >= 2500) out.push({ t: (now - 2500) / 1000, eye: [e.x - NEUTRAL_EYE.x, e.y - NEUTRAL_EYE.y, e.z - NEUTRAL_EYE.z], true: [p[0] * 10, p[1] * 10, p[2] * 10] });
+    if (now >= 2500) out.push({ t: (now - 2500) / 1000, eye: [e.x - HOME.x, e.y - HOME.y, e.z - HOME.z], true: [p[0] * 10, p[1] * 10, p[2] * 10] });
   }
   return { out, core };
 }
@@ -48,7 +50,7 @@ export function headScore(rate: number, delay: number): HeadScore {
   const sway = (hz: number) => {
     const { out } = follow((s) => [0.08 * Math.sin(2 * Math.PI * hz * s), 0, 0], 14, rate, delay); let S = 0, C = 0, n = 0;
     for (const o of out) if (o.t > 4 && o.t <= 14) { const p = 2 * Math.PI * hz * o.t; S += o.eye[0] * Math.sin(p); C += o.eye[0] * Math.cos(p); n++; }
-    const phase = ((Math.atan2(-C, S) * 180) / Math.PI + 360) % 360;
+    const phase = (Math.atan2(-C, S) * 180) / Math.PI; // below 0: ahead of the head
     const amp = (2 * Math.hypot(S, C)) / n, w = 2 * Math.PI * hz; let off = 0;
     for (let i = 1; i < out.length; i++) if (out[i].t > 4) { const at = (t: number) => amp * Math.sin(w * t - (phase * Math.PI) / 180); off += (out[i].eye[0] - out[i - 1].eye[0] - at(out[i].t) + at(out[i - 1].t)) ** 2; }
     return { late: (phase / 360 / hz) * 1000, phase, gain: amp / 0.8, uneven: Math.sqrt(off / n) / Math.max(1e-6, (amp * w) / 60 / Math.SQRT2) };

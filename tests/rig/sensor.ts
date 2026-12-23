@@ -192,6 +192,6 @@ export function face(x: number, y: number, dist: number, rng: Rng, noise = 1): R
   for (const [at, sx] of [[4, 0.0315], [9, -0.0315]] as const) { put(at, sx, 0); put(at + 1, sx - R, 0); put(at + 2, sx, R); put(at + 3, sx + R, 0); put(at + 4, sx, -R); }
   // canonical face -> camera, centimetres, OpenGL axes, for the 63 degree lens MediaPipe assumes
   const k = (FOCAL / CH) * 2 * Math.tan((63 * Math.PI) / 360);
-  const matrix = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x * 100, y * 100, (-dist * 100) / k, 1]);
+  const matrix = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x * 100, y * 100 - 2.6, (-dist * 100) / k - 3.3, 1]);
   return { image, matrix, jawOpen: 0.05, smile: 0.1, browRaise: 0.1, blinkLeft: 0.1, blinkRight: 0.1 };
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { INSTRUMENTS, type AudioEngine, type FrameContext, type InstrumentName, type MusicMode, type World } from '../core/types';
 import { damp } from '../core/math';
+import { setSeat } from './mapping';
 import { effectiveEye } from '../core/projection';
 import { ArmFx } from './armfx';
 import { type Instrument, type MusicFrame, TITLE, v3 } from './instrument';
@@ -80,7 +81,7 @@ class Music implements MusicMode {
     if (!this.active) return;
     const f = this.frame, { L, R } = this, { hands } = ctx.tracking, dt = ctx.dt, inst = this.all[this.cur];
     f.ctx = ctx; f.dt = dt; f.time = ctx.time; f.s = ctx.screen;
-    effectiveEye(ctx.tracking.head.eye, ctx.settings.parallax, f.eye);
+    effectiveEye(ctx.tracking.head.eye, ctx.settings.parallax, f.eye); setSeat(ctx.tracking.head.seat, ctx.settings.parallax);
     f.fade += (1 - f.fade) * damp(7, dt);
     this.since += dt;
     if (ctx.tracking.frameId !== this.result) { this.result = ctx.tracking.frameId; f.gap += (Math.min(0.2, Math.max(1 / 60, this.since)) - f.gap) * 0.2; this.since = 0; }

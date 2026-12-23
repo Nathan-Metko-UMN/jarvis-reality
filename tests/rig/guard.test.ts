@@ -52,11 +52,22 @@ describe('head', () => {
     expect(s.slow.gain).toBeGreaterThan(0.9); expect(s.quick.gain).toBeLessThan(1.25);
     expect(s.over).toBeLessThan(12); expect(s.rest).toBeLessThan(0.5); expect(s.strength).toBe(1);
   }, 20000);
+  // What people do most: tiny movements while looking around, and leaning in. Both once came 80 to 150 ms late.
+  it('follows small movements and leaning in as closely as big ones', () => {
+    const lag = (path: (s: number) => [number, number, number], axis: 0 | 2) => {
+      const { out } = follow(path, 14, 30, 30, { noise: 0.5 }), o = out.filter(p => p.t > 4); let best = { late: 0, off: Infinity };
+      for (let k = -6; k <= 12; k++) { let off = 0; for (let i = 20; i < o.length - 20; i++) off += (o[i].eye[axis] - o[i - k].true[axis]) ** 2; if (off < best.off) best = { late: (k * 1000) / 60, off }; }
+      const span = (f: (p: typeof o[number]) => number) => Math.max(...o.map(f)) - Math.min(...o.map(f));
+      return { late: best.late, size: span(p => p.eye[axis]) / span(p => p.true[axis]) };
+    };
+    const small = lag(s => [0.01 * Math.sin(2 * Math.PI * 0.3 * s), 0, 0], 0), lean = lag(s => [0, 0, -0.1 * Math.sin(2 * Math.PI * 0.25 * s)], 2);
+    for (const m of [small, lean]) { expect(Math.abs(m.late)).toBeLessThan(55); expect(m.size).toBeGreaterThan(0.85); expect(m.size).toBeLessThan(1.15); }
+  }, 20000);
   it('a picture that would come too late is not moved at all', () => { const s = headScore(4.7, 210); expect(s.strength).toBe(0); expect(s.quick.gain).toBeLessThan(0.05); }, 20000);
-  it('headFlip reverses sideways and height, not depth', () => {
+  it('headFlip reverses sideways only', () => {
     const end = (headFlip: boolean) => follow((s) => [0.05 * Math.min(1, s), 0.03 * Math.min(1, s), 0.05 * Math.min(1, s)], 3, 30, 30, { noise: 0, settings: { headFlip } }).out.at(-1)!.eye, a = end(false), b = end(true);
     expect(a[0]).toBeGreaterThan(0.4); expect(a[1]).toBeGreaterThan(0.2); expect(a[2]).toBeGreaterThan(0.3);
-    expect(b[0]).toBeCloseTo(-a[0], 3); expect(b[1]).toBeCloseTo(-a[1], 3); expect(b[2]).toBeCloseTo(a[2], 3);
+    expect(b[0]).toBeCloseTo(-a[0], 3); expect(b[1]).toBeCloseTo(a[1], 3); expect(b[2]).toBeCloseTo(a[2], 3);
   });
 });
 

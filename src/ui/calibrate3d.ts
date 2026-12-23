@@ -9,7 +9,7 @@ import type { Shell } from './shell';
 
 const OFFERED = 'jarvis-reality.3d-offered';
 type Step = 'card' | 'sit' | 'move' | 'depth' | 'distance' | 'window';
-type Kept = 'arWorkspace' | 'parallax' | 'headFlip' | 'cameraMirrored' | 'screenInches' | 'cameraFov' | 'scaleLocked';
+type Kept = 'arWorkspace' | 'parallax' | 'headFlip' | 'cameraMirrored' | 'screenInches' | 'cameraFov' | 'scaleLocked' | 'centred';
 /** Seconds without a face after which the reason is spelled out. */
 const NO_FACE = 1.5;
 
@@ -43,18 +43,20 @@ export function createCalibration3d(sh: Shell, close: () => void) {
   let ratio = 1, measured = false;
   let before: { mode: ModeName; s: Pick<Settings, Kept> } | null = null;
   const head: HeadSample = { present: false, x: 0, y: 0, z: 6 };
-  let fresh = true, middle = 0;
+  /** `home`: how far beside the camera they sit; `camera`: how far that is beside the middle of the window. */
+  let fresh = true, middle = 0, home = 0, camera = 0;
   /** How late the room follows the head, ms, 0 = not known; and whether that is so late that the effect is not shown. */
   let late = 0, off = false, told = false;
 
   function go(s: Step) {
     step = s; t = noFace = 0;
+    setText(ok.firstElementChild!, s === 'distance' ? 'I measured this (Enter)' : 'That is right (Enter)');
     ask.hidden = s === 'window'; look.hidden = s !== 'window';
     setClass(el, 'see', s === 'window');
     setVar(ring, '--p', 0); setText(live, ' ');
     card.el.hidden = s !== 'card'; far.hidden = s !== 'distance'; ring.hidden = s === 'card' || s === 'distance'; ok.hidden = !ring.hidden;
     if (s === 'card') { card.open(); say('First, the size of your screen', CARD_HOW, ''); }
-    if (s === 'distance') { ratio = 1; say('Sit normally again. How far are your eyes from the camera?', 'Measure straight from your eyes to the camera, which should sit on the screen you look at. Then correct the number with the left and right arrow keys. It follows your head, so you can move while you do it.', ''); }
+    if (s === 'distance') { ratio = 1; say('Sit normally again. How far are your eyes from the camera?', 'The number below is only a guess, and the camera should be on this screen. Measure straight from your eyes to the camera, then set what you measured with the left and right arrow keys. It follows your head, so you can move while you do it.', ''); }
     if (s === 'sit') { still = new Stillness(); if (moves.length) say('Back to the middle', 'Sit how you normally sit and look at the middle of the screen.', ''); else say('Sit how you normally sit and look at the middle of the screen', 'Keep still until the ring is full.', ''); }
     if (s === 'window') { ask3(); show(); }
     sh.layoutChanged();
@@ -88,17 +90,19 @@ export function createCalibration3d(sh: Shell, close: () => void) {
   function ask3() {
     setText(question, flips ? 'And now? Does it look like a window you can look through?' : 'Does it look like a window you can look through?');
     setText(how, tracker.status.kind === 'simulated' ? 'Hold Alt and move the mouse: that moves your head. Go left, and what is behind the glass goes left with you.'
-      : 'Move your head from side to side: what is behind the glass goes along with you. Lean in and out: come closer and you see more of the room, as at a real window.');
+      : 'Close one eye: two eyes can tell that the screen is flat, and one cannot. Then move your head from side to side. The front edge of the room stays on the screen, and what is behind it goes along with you. Lean in and you see more of the room.');
   }
   function show() {
-    const s = settings.value, list: [string, (() => void)?][] = [], m = judge(moves);
+    const s = settings.value, list: [string, (() => void)?, string?][] = [], m = judge(moves);
     if (s.cameraMirrored !== before!.s.cameraMirrored) list.push([s.cameraMirrored ? 'Your camera already mirrors its picture. The app now allows for that, for your hands as well.' : 'Your camera does not mirror its picture after all. That setting is now off, for your hands as well.', () => { log.event('calib3d-undo-mirror'); settings.set({ cameraMirrored: before!.s.cameraMirrored }); clearTimeout(again); again = window.setTimeout(() => tracker.recenter(), 700); show(); }]);
     else if (m === 'unclear') list.push(['The camera could not tell which way your head moved, so nothing was changed.']);
     else if (leans.includes(false)) list.push(['The camera hardly saw you come closer or go back. More light on your face helps; you can repeat this at any time.']);
+    // Hardly anybody sits so far to the side: rather the camera does, on a laptop beside the monitor for example.
+    if (tracker.status.kind !== 'simulated' && head.present && !s.centred && Math.abs(home) > 1.5) list.push([`You sit ${Math.round(Math.abs(home) * 10 / 2.54)} inches beside the camera. Is the camera on another screen?`, () => { log.event('calib3d-centred'); settings.set({ centred: true }); tracker.recenter(); show(); }, 'Yes, another screen']);
     if (measured && s.parallax !== 1) list.push(['At a strength of 1.00x everything has its real size, and you can lock it.']);
     told = off;
     if (off) list.push([`Head tracking is too slow for this effect right now: the room would follow you ${(late / 1000).toFixed(1)} seconds late, so it stands still. Close other programs, or set Quality to Low in the settings.`]);
-    notes.replaceChildren(...list.map(([what, undo]) => h('li', {}, h('span', {}, what), undo && button({ label: 'Undo', class: 'small', onclick: undo }))));
+    notes.replaceChildren(...list.map(([what, undo, name]) => h('li', {}, h('span', {}, what), undo && button({ label: name ?? 'Undo', class: 'small', onclick: undo }))));
     notes.hidden = !list.length; strength.set(s.parallax); offerLock(); sh.layoutChanged();
   }
 
@@ -127,7 +131,7 @@ export function createCalibration3d(sh: Shell, close: () => void) {
     if (step === 'sit') {
       log.event('calib3d-sit', { skipped, seconds: round(t) });
       if (!skipped) tracker.recenter();
-      middle = head.x;
+      middle = head.x; home = head.x - camera;
       if (skipped && !head.present) { go('window'); return; }
       if (moves.length) { deeper('near'); return; }
       lean('left', 'Move your head to the left', 'Lean over by about the width of your hand.');
@@ -176,10 +180,11 @@ export function createCalibration3d(sh: Shell, close: () => void) {
     open() {
       const s = settings.value;
       fresh = true; late = 0; off = false;
-      before = { mode: deps.getMode(), s: { arWorkspace: s.arWorkspace, parallax: s.parallax, headFlip: s.headFlip, cameraMirrored: s.cameraMirrored, screenInches: s.screenInches, cameraFov: s.cameraFov, scaleLocked: s.scaleLocked } };
-      remember(); moves = []; leans = []; flips = 0; measured = false;
+      before = { mode: deps.getMode(), s: { arWorkspace: s.arWorkspace, parallax: s.parallax, headFlip: s.headFlip, cameraMirrored: s.cameraMirrored, screenInches: s.screenInches, cameraFov: s.cameraFov, scaleLocked: s.scaleLocked, centred: s.centred } };
+      remember(); moves = []; leans = []; flips = 0; measured = false; home = 0;
       if (before.mode !== 'workspace') sh.setMode('workspace');
-      settings.set({ arWorkspace: false, ...(s.parallax < 0.3 ? { parallax: 1 } : {}) }); // switched off there is nothing to look at
+      // The steps to the left and right find out about the direction; an old correction would only spoil the answer.
+      settings.set({ arWorkspace: false, headFlip: false, ...(s.parallax < 0.3 ? { parallax: 1 } : {}) }); // switched off there is nothing to look at
       log.event('calib3d-start', { headFlip: s.headFlip, cameraMirrored: s.cameraMirrored, parallax: s.parallax, mouse: tracker.status.kind === 'simulated' });
       go('card');
     },
@@ -198,9 +203,9 @@ export function createCalibration3d(sh: Shell, close: () => void) {
       return true;
     },
     update(ctx: FrameContext) {
-      t += ctx.dt;
+      t += ctx.dt; camera = ctx.screen.cameraX ?? 0;
       const sense = deps.head?.(), { eye, present: tracked } = ctx.tracking.head, st = tracker.status, present = sense ? sense.seen : tracked;
-      const x = sense ? sense.absolute.x : eye.x * (ctx.settings.headFlip ? -1 : 1), z = sense ? sense.absolute.z : eye.z, y = sense ? sense.absolute.y : eye.y * (ctx.settings.headFlip ? -1 : 1);
+      const x = sense ? sense.absolute.x : eye.x * (ctx.settings.headFlip ? -1 : 1), z = sense ? sense.absolute.z : eye.z, y = sense ? sense.absolute.y : eye.y;
       if (present) { const k = fresh ? 1 : damp(14, ctx.dt); head.x += (x - head.x) * k; head.y += (y - head.y) * k; head.z += (z - head.z) * (fresh ? 1 : damp(6, ctx.dt)); }
       head.present = present; fresh = !present;
       if (st.kind === 'running') { late = sense?.lagMs ?? st.latencyMs; off = present && (sense ? sense.strength < 0.5 : late > TOO_LATE); }

@@ -12,7 +12,7 @@ import { effectsText } from './soundPanel';
 import { CARD_MM, cardPxFor, inchesFromCard } from './tempo';
 
 type NumKey = 'screenInches' | 'cameraFov' | 'parallax' | 'smoothing' | 'reach' | 'bloom' | 'masterVolume' | 'cameraDim' | 'effects';
-type FlagKey = 'arMusic' | 'arWorkspace' | 'showCamera' | 'armFx' | 'cameraMirrored' | 'headFlip' | 'swipes' | 'scaleLocked';
+type FlagKey = 'arMusic' | 'arWorkspace' | 'showCamera' | 'armFx' | 'cameraMirrored' | 'headFlip' | 'swipes' | 'scaleLocked' | 'centred';
 /** Not to be changed by accident while the real scale is locked. */
 const LOCKED: ReadonlySet<NumKey> = new Set(['screenInches', 'cameraFov', 'parallax']);
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -33,6 +33,7 @@ export function createSettingsPanel(sh: Shell) {
   };
   const size = button({ label: 'Measure with a bank card', class: 'small', onclick: () => sh.calibrate() });
   const quality = segmented('Quality', [{ value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }] as const, v => settings.set({ quality: v }));
+  const eyes = segmented('Draw the room for', [{ value: 'both', label: 'Both eyes' }, { value: 'left', label: 'Left eye' }, { value: 'right', label: 'Right eye' }] as const, v => settings.set({ eyes: v }));
   const cams = deviceList({
     icon: 'camera', none: 'No camera found.', fallback: 'Camera',
     list: () => tracker.listCameras(), current: () => openedCamera(tracker.video) || settings.value.cameraId, changed: () => sh.layoutChanged(),
@@ -68,12 +69,14 @@ export function createSettingsPanel(sh: Shell) {
       flag('scaleLocked', 'Lock real scale', 'Keeps the room as deep and as big as it would really be. The 3D calibration measures what it needs. Unlock it to change the values by hand.', on => (on ? { parallax: 1 } : {})),
       num('screenInches', { label: 'Screen size', min: 10, max: 75, step: 0.1, format: v => `${v.toFixed(1)}"`, hint: 'Diagonal of your display. It makes the 3D window effect true to life.' }),
       size,
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Draw the room for'), eyes.el, h('p', { class: 'hint' }, 'With one eye closed the room looks deepest, because two eyes can tell that a screen is flat.')),
+      flag('centred', 'The camera is not on this screen', 'Turn this on if your camera stands somewhere else. The room is then drawn as if you sat right in front of it when you press R.'),
       flag('headFlip', 'Turn the head effect around', 'Turn this on if the room moves the wrong way when you move your head.'),
       num('parallax', { label: 'Head depth effect', min: 0, max: 2, step: 0.05, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), hint: 'How much the room moves with your head. 1x is physically correct.' })),
     h('p', { class: 'hint' }, PRIVACY),
     button({ label: 'Reset settings', class: 'small ghost', onclick: () => {
-      const { seenIntro: _s, cameraId: _c, micId: _m, screenInches: _i, ...rest } = DEFAULT_SETTINGS;
-      settings.set(rest); sh.toast('Settings are back to normal. Devices and screen size were kept.', 'success');
+      const { seenIntro: _s, cameraId: _c, micId: _m, screenInches: _i, centred: _e, cameraMirrored: _r, cameraFov: _f, scaleLocked: _l, scaleCamera: _k, ...rest } = DEFAULT_SETTINGS;
+      settings.set(settings.value.scaleLocked ? { ...rest, parallax: 1 } : rest); sh.toast('Settings are back to normal. Devices, screen size and what is known about your camera were kept.', 'success');
     } }));
   const el = h('aside', { class: 'panel drawer', 'data-air': 'surface', 'aria-label': 'Settings', onopen: () => { cams.fill(); mics.fill(); } },
     h('header', {}, h('h2', {}, 'Settings'), button({ icon: 'close', title: 'Close settings (Esc)', onclick: () => sh.closePanel() })), scroll);
@@ -83,7 +86,7 @@ export function createSettingsPanel(sh: Shell) {
     for (const [k, c] of flags) c.set(s[k]);
     for (const [k, c] of sliders) if (LOCKED.has(k)) setClass(c.el, 'locked', s.scaleLocked);
     size.disabled = s.scaleLocked;
-    quality.set(s.quality);
+    quality.set(s.quality); eyes.set(s.eyes);
   }
   sync(settings.value);
   return { el, sync };
