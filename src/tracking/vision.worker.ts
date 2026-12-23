@@ -37,7 +37,7 @@ async function createModels(d: Delegate): Promise<Models> {
     post({ type: 'progress', message: `Loading hand model (${d})` });
     made.hands = await HandLandmarker.createFromOptions(fileset, {
       baseOptions: base('hand_landmarker.task'), canvas: glCanvas(d), runningMode: 'VIDEO', numHands: 2,
-      minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.5,
+      minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
     });
     post({ type: 'progress', message: `Loading face model (${d})` });
     made.face = await FaceLandmarker.createFromOptions(fileset, {
