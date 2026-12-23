@@ -1,0 +1,15 @@
+import { _electron } from 'playwright-core'; import { createRequire } from 'node:module';
+import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+const [clip, delegate, ...extra] = process.argv.slice(2);
+const app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: ['.', '--mute-audio', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${clip}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'jarvis-'))}`, ...extra] });
+const page = await app.firstWindow();
+await page.waitForFunction(() => window.__jarvis);
+await page.evaluate(d => { const o = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...r) { if (m?.type === 'init' && m.delegate) m.delegate = d; return o.call(this, m, ...r); };
+  __jarvis.settings.set({ seenIntro: true }); void __jarvis.startCamera(); }, delegate);
+await page.waitForFunction(() => __jarvis.camera.status.kind === 'running', null, { timeout: 15000 });
+const probe = async n => { await page.waitForTimeout(1500); console.log(delegate, extra.join(' '), n, await page.evaluate(async () => { const c = __jarvis.camera; let r = 0; const f = () => { r++; if (on) requestAnimationFrame(f); }; let on = true; requestAnimationFrame(f);
+  const id = c.frame.frameId, t = performance.now(); await new Promise(x => setTimeout(x, 2000)); on = false; const s = (performance.now() - t) / 1000, d = c.diagnostics; return `track ${((c.frame.frameId - id) / s).toFixed(1)}/s render ${(r / s).toFixed(0)}fps hands ${d.handsMs | 0} face ${d.faceMs | 0} pose ${d.poseMs | 0} ms lat ${c.status.latencyMs | 0} ${d.delegate}`; })); };
+await probe('full');
+await page.evaluate(() => __jarvis.settings.set({ quality: 'low' })); await probe('quality low');
+await page.evaluate(() => { __jarvis.settings.set({ quality: 'high' }); __jarvis.world.update = () => {}; }); await probe('no 3D render');
+await app.close();

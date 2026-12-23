@@ -1,0 +1,17 @@
+appId: io.github.jarvisreality
+productName: Jarvis Reality
+directories: { output: release, buildResources: build }
+files: [dist/**, electron/**, package.json, "!node_modules/**"]
+asar: true
+electronLanguages: [en-US]
+win:
+  icon: build/icon.png
+  target:
+    - { target: portable, arch: [x64] }
+    - { target: nsis, arch: [x64] }
+portable: { artifactName: "Jarvis-Reality-${version}-portable.exe" }
+nsis:
+  artifactName: "Jarvis-Reality-${version}-setup.exe"
+  oneClick: true
+  perMachine: false
+publish: null

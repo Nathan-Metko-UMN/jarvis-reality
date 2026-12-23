@@ -1,7 +1,8 @@
-node_modules/
+node_modules
 dist/
 release/
 public/vendor/
 *.log
 .claude/
 tests/out/
+shots/

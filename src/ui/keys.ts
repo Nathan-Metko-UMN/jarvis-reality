@@ -1,0 +1,56 @@
+import type { ModeName } from '../core/types';
+
+export type KeyAction =
+  | { do: 'instrument' | 'loop'; index: number }
+  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' }
+  /** Swallow the key: its default would do something surprising (scroll, reload, move focus). */
+  | { do: 'nothing' };
+
+export interface KeyLike { key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; repeat: boolean }
+export interface KeyContext {
+  mode: ModeName;
+  /** Focus is in a field that takes text. */
+  typing: boolean;
+  /** Start screen, intro, help or a dialog covers the HUD. */
+  modal: boolean;
+}
+
+const NOTHING: KeyAction = { do: 'nothing' };
+
+/** Which action a key press means, or null to leave it alone. */
+export function mapKey(e: KeyLike, c: KeyContext): KeyAction | null {
+  if (e.key === 'F11') return e.repeat ? NOTHING : { do: 'fullscreen' };
+  if (e.key === 'Escape') return { do: 'close' };
+  if (c.typing || e.altKey || e.metaKey) return null;
+  if (e.ctrlKey) {
+    if (c.modal || e.shiftKey) return null;
+    const k = e.key.toLowerCase();
+    if (k === 'o') return e.repeat ? NOTHING : { do: 'open' };
+    if (k === 'z') return c.mode === 'workspace' ? { do: 'undo' } : null;
+    return null;
+  }
+  const fKey = /^F([1-6])$/.exec(e.key), digit = /^Digit([1-9])$/.exec(e.code);
+  if (c.modal) {
+    if (e.key === 'Enter') return { do: 'confirm' };
+    if (e.code === 'KeyH' && !e.repeat) return { do: 'help' };
+    if (e.code === 'KeyF' && !e.repeat) return { do: 'fullscreen' };
+    if (e.code === 'KeyR' && !e.repeat) return { do: 'recenter' };
+    return fKey || e.key === 'Tab' ? NOTHING : null;
+  }
+  if (e.key === 'Tab') return e.repeat ? NOTHING : { do: 'switchMode' };
+  if (fKey || (digit && e.shiftKey)) {
+    const n = Number(fKey?.[1] ?? digit![1]);
+    return c.mode === 'music' && !e.repeat && n <= 6 ? { do: 'loop', index: n - 1 } : NOTHING;
+  }
+  if (digit) return c.mode === 'music' && +digit[1] <= 5 ? { do: 'instrument', index: +digit[1] - 1 } : null;
+  if (e.repeat) return e.code === 'Space' ? NOTHING : null;
+  switch (e.code) {
+    case 'Space': return c.mode === 'music' ? { do: 'playStop' } : NOTHING;
+    case 'KeyT': return c.mode === 'music' ? { do: 'tap' } : null;
+    case 'KeyR': return { do: 'recenter' };
+    case 'KeyH': return { do: 'help' };
+    case 'KeyF': return { do: 'fullscreen' };
+    case 'Delete': case 'Backspace': return c.mode === 'workspace' ? { do: 'delete' } : null;
+  }
+  return null;
+}
