@@ -2,21 +2,24 @@ import type { AudioEngine } from '../../core/types';
 import { clamp, damp, lerp } from '../../core/math';
 import { type Instrument, Label, type MusicFrame, v3 } from '../instrument';
 import { ClapDetector } from '../machines';
-import { DB_MAX, DB_MIN, EQ_NAMES, axisBand, bandAxis, deadzone, fromStage, pullWeight, shiftHz, stageDistance, toPx, wrapAngle } from '../mapping';
-import { AMBER, CYAN, ICE, type Pt, ROW, WHITE, mixRGB } from '../paint';
+import { AT_HAND, DB_MAX, DB_MIN, EQ_NAMES, axisBand, bandAxis, deadzone, fromStage, pullWeight, shiftHz, stageDistance, toPx, wrapAngle } from '../mapping';
+import { CYAN, ICE, type Pt, ROW, WHITE, mixRGB } from '../paint';
 
 /** stage height of 0 dB, and stage units per dB: a pull follows the hand 1:1 */
 const Y0 = -0.38, DB = 0.0145, HALF = 0.76, Z = -2.5, ROW_EQ = 1, ROW_SOUND = 2;
+/** the "Flat" mark: above the highest place of the line (stage), and how near a pinch must be (window widths) */
+const FLAT = { x: 0.62, y: 0.06 }, FLAT_NEAR = 0.04;
 interface Pull { on: boolean; centre: number; y0: number; readonly from: Float32Array }
 
 export class SculptInstrument implements Instrument {
   readonly hint = 'Pinch the line and pull it up or down to change the sound. Clap to make it flat again.';
+  private uneven = 0;
   private playing = false;
   private readonly db = new Float32Array(8);
   private readonly pulls: readonly [Pull, Pull] = [{ on: false, centre: 0, y0: 0, from: new Float32Array(8) }, { on: false, centre: 0, y0: 0, from: new Float32Array(8) }];
   private readonly clap = new ClapDetector();
   private twoHand = false; private x0 = 0; private a0 = 0; private shift = 0; private sentShift = 0; private fists = 0;
-  private readonly press = [0, 0]; private readonly lit = new Float32Array(8);
+  private readonly lit = new Float32Array(8);
   private readonly labels = Array.from({ length: 8 }, () => new Label(v => (v ? `${v > 0 ? '+' : '−'}${Math.abs(v)} dB` : '0 dB')));
   private readonly shiftText = new Label(v => `All sound ${v > 0 ? '+' : '−'}${Math.abs(v)} Hz`); private last = '';
   private readonly q = v3(); private readonly a: Pt = { x: 0, y: 0 }; private readonly b: Pt = { x: 0, y: 0 }; private readonly up: Pt = { x: 0, y: 0 }; private readonly mix: [number, number, number] = [0, 0, 0];
@@ -27,7 +30,7 @@ export class SculptInstrument implements Instrument {
     this.playing = this.twoHand = false; this.pulls[0].on = this.pulls[1].on = false; this.shift = this.sentShift = 0;
     audio.setFrequencyShift(0);
   }
-  readout(): string { return this.last; }
+  readout(): string { return this.pulls[0].on || this.pulls[1].on ? AT_HAND : this.last; }
 
   update(f: MusicFrame): void {
     const { L, R, dt, audio } = f;
@@ -42,20 +45,21 @@ export class SculptInstrument implements Instrument {
     if (!changed && !L.engaged && !R.engaged && this.shift === 0) this.playing = false;
     this.draw(f);
   }
-  private dx(f: MusicFrame): number { return (f.L.px + f.R.px) / 2 - this.x0; }
-  private angle(f: MusicFrame): number { return Math.atan2((f.R.py - f.L.py) * f.s.height, (f.R.px - f.L.px) * f.s.width); }
+  private dx(f: MusicFrame): number { return (f.L.gx + f.R.gx) / 2 - this.x0; }
+  private angle(f: MusicFrame): number { return Math.atan2((f.R.gy - f.L.gy) * f.s.height, (f.R.gx - f.L.gx) * f.s.width); }
   private twist(f: MusicFrame): number { return wrapAngle(this.angle(f) - this.a0); }
 
   private gestures(f: MusicFrame): void {
     const { hands, dt, L, R } = f;
     for (let i = 0; i < 2; i++) {
       const h = hands[i], p = this.pulls[i];
-      if (h.gripStart && h.py > -0.75) { p.on = true; p.centre = axisBand(clamp((h.px / HALF + 1) / 2)); p.y0 = h.py; p.from.set(this.db); this.playing = true; }
+      if (h.gripStart && this.uneven > 0.5 && this.overFlat(f, i)) this.flatten(f);
+      else if (h.gripStart && h.gy > -0.75) { p.on = true; p.centre = axisBand(clamp((h.gx / HALF + 1) / 2)); p.y0 = h.gy; p.from.set(this.db); this.playing = true; }
       else if (p.on && !h.grip) p.on = false;
       h.engaged = p.on;
     }
     const both = this.pulls[0].on && this.pulls[1].on;
-    if (both && !this.twoHand) { this.twoHand = true; this.x0 = (L.px + R.px) / 2; this.a0 = this.angle(f); }
+    if (both && !this.twoHand) { this.twoHand = true; this.x0 = (L.gx + R.gx) / 2; this.a0 = this.angle(f); }
     else if (!both && this.twoHand) {
       // One hand let go: the other must not yank its band by the distance travelled meanwhile.
       this.twoHand = false;
@@ -64,24 +68,11 @@ export class SculptInstrument implements Instrument {
     for (let i = 0; i < 2 && !this.twoHand; i++) {
       const h = hands[i], p = this.pulls[i];
       if (p.on) {
-        const db = deadzone(h.py - p.y0, 0.012, 1.012) / DB;
+        const db = deadzone(h.gy - p.y0, 0.012, 1.012) / DB;
         for (let b = 0; b < 8; b++) {
           const w = pullWeight(b, p.centre);
           if (w > 0.03) this.db[b] += (clamp(p.from[b] + db * w, DB_MIN, DB_MAX) - this.db[b]) * damp(45, dt);
         }
-        this.press[i] = 0;
-        continue;
-      }
-      // A flat palm pushes down whatever part of the line it touches, never raises it.
-      const flat = h.live && !h.grip && h.openness > 0.72 && Math.abs(h.x) < HALF + 0.1 && h.y > -0.62;
-      const c = axisBand(clamp((h.x / HALF + 1) / 2)), under = (h.y - 0.1 - Y0) / DB;
-      const touching = flat && under < this.at(c) - 0.3;
-      this.press[i] = touching ? Math.min(1, this.press[i] + dt / 0.35) : 0;
-      if (this.press[i] < 1) continue;
-      this.playing = true;
-      for (let b = 0; b < 8; b++) {
-        const w = pullWeight(b, c), goal = Math.max(DB_MIN, under) * w;
-        if (w > 0.05 && goal < this.db[b]) this.db[b] += (goal - this.db[b]) * damp(10, dt);
       }
     }
     const usable = L.live && R.live;
@@ -89,9 +80,9 @@ export class SculptInstrument implements Instrument {
     this.fists = usable && L.fist && R.fist ? this.fists + dt : 0;
     if (clap || (this.fists > 0.14 && this.fists - dt <= 0.14)) this.flatten(f);
   }
+  private overFlat(f: MusicFrame, i: number): boolean { const h = f.hands[i]; return h.live && Math.min(stageDistance(h.gx, h.gy, FLAT.x, FLAT.y, f.s), stageDistance(h.px, h.py, FLAT.x, FLAT.y, f.s)) < FLAT_NEAR; }
   /** how firmly hand `i` holds band `b` */
   private grip(i: number, b: number): number { const p = this.pulls[i]; return p.on ? pullWeight(b, p.centre) : 0; }
-  private at(c: number): number { const i = Math.min(6, Math.floor(c)); return lerp(this.db[i], this.db[i + 1], c - i); }
   private flatten(f: MusicFrame): void {
     this.db.fill(0); this.pulls[0].on = this.pulls[1].on = false; this.twoHand = false; this.playing = true;
     f.paint.ripple((f.L.at.palm.x + f.R.at.palm.x) / 2, (f.L.at.palm.y + f.R.at.palm.y) / 2, 1);
@@ -125,6 +116,13 @@ export class SculptInstrument implements Instrument {
       this.last = this.shiftText.set(Math.round(this.shift));
       if (this.twoHand) paint.text(this.last, (f.L.at.pinch.x + f.R.at.pinch.x) / 2, (f.L.at.pinch.y + f.R.at.pinch.y) / 2 - 20 * u, WHITE, fade, 0, true);
     } else this.last = main >= 0 ? `${EQ_NAMES[main]} Hz  ${this.labels[main].set(Math.round(this.db[main]))}` : '';
-    for (let i = 0; i < 2; i++) if (this.press[i] > 0.05 && this.press[i] < 1) { const p = f.hands[i].at.palm; paint.ring(p.x, p.y, 30, AMBER, 0.8 * fade, this.press[i], 1.6); }
+    // The way back that needs no clap.
+    this.uneven += ((big > 0.5 ? 1 : 0) - this.uneven) * damp(9, dt);
+    if (this.uneven > 0.02) {
+      const near = this.overFlat(f, 0) || this.overFlat(f, 1), a = this.uneven * fade;
+      toPx(fromStage(FLAT.x, FLAT.y, Z, s, this.q), eye, s, A);
+      paint.ring(A.x, A.y, 15, near ? CYAN : WHITE, a * (near ? 1 : 0.55), 1, 1.4, near ? 0.25 : 0); paint.line(A.x - 7 * u, A.y, A.x + 7 * u, A.y, 1.4, near ? CYAN : WHITE, a);
+      paint.text('Flat', A.x, A.y + 28 * u, WHITE, a * 0.9);
+    }
   }
 }

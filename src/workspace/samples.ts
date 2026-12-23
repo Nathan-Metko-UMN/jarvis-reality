@@ -19,7 +19,8 @@ const glow = (color: number, intensity: number, pulse = false) => {
   return m;
 };
 const glass = (color: number, opacity: number) =>
-  new MeshPhysicalMaterial({ color, roughness: 0.06, metalness: 0, transparent: true, opacity, depthWrite: false, side: DoubleSide });
+  // (one draw for both sides: there is nothing behind an open dome or a flat disc that could be sorted wrongly)
+  new MeshPhysicalMaterial({ color, roughness: 0.06, metalness: 0, transparent: true, opacity, depthWrite: false, side: DoubleSide, forceSinglePass: true });
 
 /** A named part; `explode` is its offset (in normalised units) when the model is pulled apart. */
 function part(name: string, explode: [number, number, number], ...children: Object3D[]): Group {

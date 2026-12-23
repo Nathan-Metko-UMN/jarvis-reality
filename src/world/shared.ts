@@ -3,6 +3,9 @@ import { ROOM_DEPTH } from '../core/projection';
 
 export const CYAN = new THREE.Color(0x35e0ff);
 
+/** Packed floats: light without alpha in half the memory of half floats, which is what an integrated chip runs out of first. */
+export const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, generateMipmaps: false, stencilBuffer: false } as const;
+
 /** One uniform set shared by reference between all world materials: written once per frame. */
 export function createUniforms() {
   return {

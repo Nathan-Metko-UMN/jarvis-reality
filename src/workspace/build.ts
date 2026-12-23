@@ -1,6 +1,6 @@
 import {
   type AnimationClip, Box3, BufferAttribute, BufferGeometry, Color, Group, type InstancedMesh, type Material, Matrix3, Matrix4, Mesh,
-  type MeshBasicMaterial, type MeshPhongMaterial, type MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PropertyBinding, type SkinnedMesh, Texture, Vector3,
+  type MeshBasicMaterial, type MeshPhongMaterial, type MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PropertyBinding, type SkinnedMesh, Sphere, Texture, Vector3,
 } from 'three';
 import { LoadError } from './files';
 import type { GeometryClient } from './geometry-client';
@@ -177,6 +177,7 @@ export async function buildAsset(input: BuildInput, geometry: GeometryClient, on
   asset.half.copy(size).multiplyScalar(k / 2);
   // flat or linear things still need a volume that can be hit and framed
   asset.half.max(v.set(0.02, 0.02, 0.02));
+  for (const it of items) await shareVertices(it.mesh.geometry, geometry);
   onProgress(0.25);
 
   // ── parts and where they go when pulled apart ──
@@ -313,7 +314,7 @@ async function splitSingle(it: Item, client: GeometryClient, breathe: () => Prom
     if (i % BATCH === BATCH - 1) await breathe();
     v.fromBufferAttribute(p, i).applyMatrix4(it.toRoot).toArray(position, i * 3);
   }
-  const index = g.index ? Uint32Array.from(g.index.array) : null;
+  const index = g.index ? new Uint32Array(g.index.array) : null;   // copies in one go, unlike Uint32Array.from
   let { ofTriangle, count } = await client.run('shells', { position, index });
   const faces = it.mesh.userData.faces as Uint32Array | undefined;
   if (count < 2 && faces && faces.length >= 4) {
@@ -327,7 +328,10 @@ async function splitSingle(it: Item, client: GeometryClient, breathe: () => Prom
   }
   if (count < 2 || count > 4000) return null;
   const boxes = Array.from({ length: count }, () => new Box3());
-  for (let t = 0; t < tris; t++) for (let c = 0; c < 3; c++) boxes[ofTriangle[t]].expandByPoint(v.fromArray(position, (index ? index[t * 3 + c] : t * 3 + c) * 3));
+  for (let t = 0; t < tris; t++) {
+    if (t % BATCH === BATCH - 1) await breathe();
+    for (let c = 0; c < 3; c++) boxes[ofTriangle[t]].expandByPoint(v.fromArray(position, (index ? index[t * 3 + c] : t * 3 + c) * 3));
+  }
   return { ofTriangle, boxes };
 }
 
@@ -401,6 +405,21 @@ function attributeKey(g: BufferGeometry, m: Material): string {
   return `${has.join()}${m.vertexColors && !g.getAttribute('color') ? '!' : ''}`;
 }
 
+/** Below this many corners nobody can tell the difference. */
+const WORTH_SHARING = 30_000;
+async function shareVertices(g: BufferGeometry, geometry: GeometryClient): Promise<void> {
+  const count = g.getAttribute('position').count;
+  if (g.index || count < WORTH_SHARING || !g.getAttribute('normal') || Object.keys(g.morphAttributes).length) return;
+  const list = Object.entries(g.attributes) as [string, BufferAttribute][];
+  if (list.some(([, a]) => !a.isBufferAttribute || !(a.array instanceof Float32Array) || a.normalized || a.count !== count)) return;
+  const arrays = list.map(([, a]) => a.array as Float32Array), sizes = list.map(([, a]) => a.itemSize);
+  try {
+    const r = await geometry.run('share', { arrays, sizes, normal: list.findIndex(([name]) => name === 'normal') });
+    list.forEach(([name], i) => g.setAttribute(name, new BufferAttribute(r.arrays[i], sizes[i])));
+    g.setIndex(new BufferAttribute(r.index, 1));
+  } catch { /* the model is only slower to draw */ }
+}
+
 // ───────────── merging ─────────────
 
 const i16 = (x: number) => Math.round(Math.max(-1, Math.min(1, x)) * 32767);
@@ -420,6 +439,7 @@ async function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: U
   const linear = new Matrix3().setFromMatrix4(toLocal);
   const scaleOfAnchor = b.anchor ? new Vector3().setFromMatrixScale(new Matrix4().multiplyMatrices(fit, new Matrix4().multiplyMatrices(rootInv, b.anchor.matrixWorld))).x : 1;
   let vo = 0, io = 0;
+  const box = new Box3();
   for (const s of b.segments) {
     const it = s.item, g = it.mesh.geometry, p = g.getAttribute('position'), gi = g.index;
     M.copy(it.toAnchor);
@@ -440,6 +460,7 @@ async function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: U
       if (i % BATCH === BATCH - 1) await breathe();
       const j = at(i), o = vo + i;
       v.fromBufferAttribute(p, j).applyMatrix4(M);
+      if (Number.isFinite(v.x + v.y + v.z)) box.expandByPoint(v);
       position[o * 3] = v.x; position[o * 3 + 1] = v.y; position[o * 3 + 2] = v.z;
       if (nrm) {
         v.fromBufferAttribute(nrm, j).applyMatrix3(N).normalize();
@@ -458,10 +479,12 @@ async function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: U
       }
     }
     if (split) for (let i = 0; i < s.count; i++) {
+      if (i % BATCH === BATCH - 1) await breathe();
       const o = vo + (whole && gi ? gi.getX(i) : i), e = offsets[split[((s.start + i) / 3) | 0]];
       explode[o * 4] = i16(e.x / EXPLODE_RANGE); explode[o * 4 + 1] = i16(e.y / EXPLODE_RANGE); explode[o * 4 + 2] = i16(e.z / EXPLODE_RANGE);
     }
     for (let i = 0; i < s.count; i += 3) {
+      if (i % (BATCH * 3) === 0) await breathe();
       const a = whole && gi ? gi.getX(i) : i, b1 = whole && gi ? gi.getX(i + 1) : i + 1, c1 = whole && gi ? gi.getX(i + 2) : i + 2;
       index[io++] = vo + a; index[io++] = vo + (flip ? c1 : b1); index[io++] = vo + (flip ? b1 : c1);
     }
@@ -475,7 +498,7 @@ async function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: U
   if (tangent) g.setAttribute('tangent', new BufferAttribute(tangent, 4));
   if (color) g.setAttribute('color', new BufferAttribute(color, 4, true));
   g.setIndex(new BufferAttribute(index, 1));
-  g.computeBoundingSphere();
+  g.boundingSphere = box.getBoundingSphere(new Sphere());
   // parts may travel when exploded; culling must not hide them
   g.boundingSphere!.radius += b.anchor ? EXPLODE_RANGE / scaleOfAnchor : EXPLODE_RANGE;
   return g;

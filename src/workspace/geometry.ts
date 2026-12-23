@@ -44,6 +44,36 @@ export function weld(pos: ArrayLike<number>, tag: ArrayLike<number> | null = nul
   return { ids, count };
 }
 
+export interface Corners { arrays: Float32Array[]; sizes: number[]; /** which array holds the normals */ normal: number }
+/**
+ * STL and OBJ list all three corners of every triangle, so the graphics chip works each point out about six times. This keeps one
+ * of each and an index in the old triangle order. Normals may differ by a tenth of a degree, everything else must be equal.
+ */
+export function shareCorners({ arrays, sizes, normal }: Corners): { index: Uint32Array; arrays: Float32Array[] } {
+  const n = (arrays[0].length / sizes[0]) | 0, width = sizes.reduce((a, b) => a + b, 0), key = new Int32Array(n * width);
+  let at = 0;
+  arrays.forEach((a, k) => {
+    const s = sizes[k], bits = new Int32Array(a.buffer, a.byteOffset, a.length);
+    for (let i = 0; i < n; i++) for (let c = 0; c < s; c++) key[i * width + at + c] = k === normal ? Math.round(a[i * s + c] * 500) : a[i * s + c] === 0 ? 0 : bits[i * s + c];
+    at += s;
+  });
+  let cap = 16; while (cap < n * 2) cap *= 2;
+  const mask = cap - 1, slot = new Int32Array(cap).fill(-1), index = new Uint32Array(n), first = new Uint32Array(n);
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    let h = 0;
+    for (let c = 0; c < width; c++) { h = Math.imul(h ^ key[i * width + c], 0x9e3779b1); h ^= h >>> 15; }
+    for (h &= mask; ; h = (h + 1) & mask) {
+      const j = slot[h];
+      if (j < 0) { slot[h] = count; first[count] = i; index[i] = count++; break; }
+      let same = true;
+      for (let c = 0, a = first[j] * width, b = i * width; same && c < width; c++) same = key[a + c] === key[b + c];
+      if (same) { index[i] = j; break; }
+    }
+  }
+  return { index, arrays: arrays.map((a, k) => { const s = sizes[k], out = new Float32Array(count * s); for (let i = 0; i < count; i++) for (let c = 0; c < s; c++) out[i * s + c] = a[first[i] * s + c]; return out; }) };
+}
+
 /** Unnormalised (area-weighted) face normals. */
 function faceNormals(pos: ArrayLike<number>, index: ArrayLike<number> | null, tris: number): Float32Array {
   const out = new Float32Array(tris * 3);

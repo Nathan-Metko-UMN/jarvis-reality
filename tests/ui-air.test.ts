@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AirPointer, SCROLL_START, type AirHand, type AirHost, type AirKind, type AirTarget } from '../src/ui/air';
+import { AirPointer, SCROLL_START, type AirHand, type AirHost, type AirKind, type AirOptions, type AirTarget } from '../src/ui/air';
 import type { Side } from '../src/core/types';
 
 const DT = 1 / 60;
@@ -14,7 +14,7 @@ function rig(targets: AirTarget[]) {
   };
   const p = { left: new AirPointer('left', host), right: new AirPointer('right', host) };
   const was = { left: { down: false, present: false }, right: { down: false, present: false } };
-  const opt = { snap: 40, mute: false };
+  const opt: AirOptions = { snap: 40, mute: false };
   const taken = (k: object) => p.left.dragging === k || p.right.dragging === k;
   /** Holds the state for n frames; edges only on the first, as the tracker does. The palm moves with the cursor unless given. */
   const at = (x: number, y: number, down = false, n = 1, side: Side = 'right', extra: Partial<AirHand> = {}) => {
@@ -70,7 +70,7 @@ describe('air pinch', () => {
     const r = rig([T('s', 'drag', 100, 100, 200)]);
     r.at(150, 120, false, 20); r.at(217, 222, true, 1, 'right', { palmX: 210, palmY: 190 }); r.at(267, 222, true, 1, 'right', { palmX: 260, palmY: 190 });
     r.at(200, 120, true, 3, 'right', { strength: 0.8, palmX: 260, palmY: 190 }); r.at(200, 120, false);
-    expect(r.log).toEqual(['press right s', 'start s 150', 'move s 200', 'move s 200', 'move s 200', 'move s 200', 'end s ok']);
+    expect(r.log).toEqual(['press right s', 'start s 150', 'move s 200', 'end s ok']);
   });
   it('does not reach back for a control the whole hand has left', () => {
     const r = rig([T('a', 'button', 100, 100)]);
@@ -86,7 +86,7 @@ describe('air pinch', () => {
     r.at(130, 120, false, 6); r.at(130, 120, true); expect(r.clicks()).toHaveLength(1); // a fresh pinch works again
   });
   it('ignores a pinch reported just as a fast hand arrives', () => {
-    const r = rig([T('a', 'button', 100, 100)]);
+    const r = rig([T('a', 'button', 100, 100)]); r.opt.fast = 300;
     r.at(800, 500, false, 5); r.at(130, 120, true, 10);
     expect(r.log).toEqual([]); expect(r.p.right.capture).toBe(false);
   });
@@ -128,7 +128,7 @@ describe('air pinch', () => {
     r.at(200, 170, false, 6); r.at(200, 170, true); expect(r.clicks()).toEqual([]);
     r.at(203, 175, true, 5); r.at(203, 175, false); expect(r.clicks()).toEqual(['click right i']);
     r.log.length = 0;
-    r.at(200, 170, false, 6); r.at(200, 170, true); r.at(200, 170 - SCROLL_START - 1, true); r.at(200, 100, true); r.at(200, 100, false);
+    r.at(200, 170, false, 12); r.at(200, 170, true); r.at(200, 170 - SCROLL_START - 1, true); r.at(200, 100, true); r.at(200, 100, false);
     expect(r.clicks()).toEqual([]); expect(r.log.at(-1)).toBe(`scroll list ${170 - SCROLL_START - 1 - 100}`);
   });
   it('panels hold the hand without clicking anything', () => {
@@ -145,5 +145,59 @@ describe('air pinch', () => {
     r.at(130, 120, false, 6); r.at(130, 120, true, 3);
     expect(r.log).toEqual([]); expect(r.p.right.capture).toBe(true);
     r.at(170, 120, false, 6); expect(r.p.right.capture).toBe(false);
+  });
+  it('takes a pinch that closed a moment before the hand had settled, but not one in passing', () => {
+    const r = rig([T('a', 'button', 100, 100)]);
+    r.at(300, 120, false, 20); for (let x = 290; x >= 130; x -= 4) r.at(x, 120); // 240 px/s
+    expect(r.p.right.capture).toBe(true);
+    const q = rig([T('a', 'button', 100, 100)]);
+    q.at(175, 120, false, 30); q.at(130, 120, false, 2); q.at(130, 120, true, 12); q.at(130, 120, false);
+    expect(q.clicks()).toEqual(['click right a']);
+    const f = rig([T('a', 'button', 100, 100)]); f.opt.fast = 300;
+    for (let x = 700; x > 150; x -= 15) f.at(x, 120); // 900 px/s
+    f.at(135, 120, true, 2); for (let x = 120; x > -300; x -= 15) f.at(x, 120, true);
+    expect(f.log).toEqual([]);
+  });
+  it('counts a flickering pinch once, and two real ones twice', () => {
+    const r = rig([T('a', 'button', 100, 100)]), closed = { strength: 0.9 };
+    r.at(130, 120, false, 20); r.at(130, 120, true, 10, 'right', closed); r.at(130, 120, false, 4, 'right', { strength: 0.6 }); r.at(130, 120, true, 10, 'right', closed);
+    expect(r.clicks()).toHaveLength(1);
+    r.at(130, 120, false, 15); r.at(130, 120, true, 5); expect(r.clicks()).toHaveLength(2);
+  });
+  it('needs a longer look when results come slowly', () => {
+    const r = rig([T('a', 'button', 100, 100)]); r.opt.interval = 1 / 12;
+    r.at(400, 300, false, 10); r.at(130, 120, false, 5); expect(r.p.right.hover).not.toBeNull(); expect(r.p.right.capture).toBe(false);
+    r.at(130, 120, false, 10); expect(r.p.right.capture).toBe(true);
+  });
+  it('gives a control in the scene its own small reach, and everything between it and its screen edge', () => {
+    const r = rig([{ ...T('a', 'button', 60, 100), slack: 14, edge: 'left' }]);
+    r.at(140, 120, false, 10); expect(r.p.right.capture).toBe(false); // 20 px inside the scene
+    r.at(130, 120, false, 10); expect(r.p.right.capture).toBe(true);
+    r.at(5, 120, false, 10); r.at(5, 120, true, 3); expect(r.clicks()).toEqual(['click right a']);
+  });
+  it('does not let the hand that leaves after a tap turn it into a drag', () => {
+    const r = rig([T('cell', 'drag', 100, 100)]);
+    r.at(130, 120, false, 20); r.at(130, 120, true, 10);
+    for (let i = 1; i < 15; i++) r.at(130 - 10 * i, 120, true, 1, 'right', { strength: 0.76, palmX: 190 - 10 * i });
+    r.at(0, 120, false, 2); expect(r.log.at(-1)).toBe('end cell ok'); expect(r.log.filter(l => l.startsWith('move')).every(l => l === 'move cell 130')).toBe(true);
+  });
+  it('but follows a hand that merely holds more loosely', () => {
+    const r = rig([T('cell', 'drag', 100, 100)]);
+    r.at(130, 120, false, 20); r.at(130, 120, true, 10); r.at(130, 120, true, 30, 'right', { strength: 0.76 }); r.at(330, 120, true, 5, 'right', { strength: 0.76 });
+    expect(r.log.at(-1)).toBe('move cell 330');
+  });
+  it('accepts a weak but clear closing on a highlighted control, once, and nowhere else', () => {
+    const near = { palmX: 190, palmY: 190 }, r = rig([T('a', 'button', 100, 100)]);
+    const weak = (x: number) => { r.at(x, 120, false, 40, 'right', { ...near, palmX: x + 60, strength: 0.1 }); for (let i = 0; i < 20; i++) r.at(x, 120, false, 1, 'right', { ...near, palmX: x + 60, strength: Math.min(0.65, 0.1 + i * 0.09) }); };
+    weak(130); expect(r.clicks()).toHaveLength(1); expect(r.p.right.phase).toBe('held');
+    r.at(130, 120, true, 5, 'right', near); r.at(130, 120, false, 10, 'right', near); expect(r.clicks()).toHaveLength(1); // the tracker agrees later: still one press
+    weak(600); expect(r.clicks()).toHaveLength(1); expect(r.p.right.capture).toBe(false);
+  });
+  it('decides between sliding and scrolling for a slider in a list', () => {
+    const list = T('list', 'scroll', 100, 100, 300, 300), bar = T('bar', 'drag', 120, 150, 200, 40, list.key);
+    const a = rig([list, bar]); a.at(200, 170, false, 10); a.at(200, 170, true); a.at(203, 172, true, 5); expect(a.log).toEqual(['press right bar']);
+    a.at(230, 174, true); a.at(230, 174, false); expect(a.log.slice(1)).toEqual(['start bar 200', 'move bar 230', 'end bar ok']);
+    const b = rig([list, bar]); b.at(200, 170, false, 10); b.at(200, 170, true); b.at(204, 120, true); b.at(204, 110, true); b.at(204, 110, false);
+    expect(b.log).toEqual(['press right bar', 'scroll list 10']);
   });
 });

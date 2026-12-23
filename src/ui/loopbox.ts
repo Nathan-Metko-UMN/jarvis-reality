@@ -5,12 +5,13 @@ import { button } from './controls';
 import { fitCanvas, h, setAttr, setClass, setText } from './dom';
 import type { Shell } from './shell';
 
-const HOLD_MS = 700;
+/** Longer than anyone's tap: clearing by accident is the worst thing this box can do. */
+const HOLD_MS = 1000;
 /** The ring starts to drain only after this long, so a plain tap does not flash it. */
-const HOLD_SHOW_MS = 160;
+const HOLD_SHOW_MS = 300;
 const UNDO_MS = 5000;
-/** Sideways travel that turns a tap into a volume drag, px. */
-const DRAG_START = 18;
+/** Sideways travel that turns a tap into a volume drag, px: with the mouse, and with a hand, which is never quite still. */
+const DRAG_MOUSE = 18, DRAG_HAND = 45;
 const CYAN = '#35e0ff', AMBER = '#ffb347', WHITE = '#ffffff', TAU = Math.PI * 2, BARS = 21;
 const LABEL: Record<LoopState, string> = {
   empty: 'empty, tap to record', armed: 'about to record', recording: 'recording', playing: 'playing, tap to mute', overdub: 'overdubbing', muted: 'muted, tap to play',
@@ -19,7 +20,7 @@ const LABEL: Record<LoopState, string> = {
 /** Right edge in music mode: six round cells. Tap = record / play / mute, hold = clear, middle pinch = overdub, drag sideways = volume. */
 export function createLoopBox(sh: Shell, looper: Looper) {
   const cells = Array.from({ length: LOOP_TRACKS }, (_, i) => cell(i));
-  const el = h('section', { class: 'column right loops', 'aria-label': 'Loop box' }, h('span', { class: 'cap' }, 'Loops'), ...cells.map(c => c.el));
+  const el = h('section', { class: 'column right loops', 'data-edge': 'right', 'aria-label': 'Loop box' }, h('span', { class: 'cap' }, 'Loops'), ...cells.map(c => c.el));
 
   function cell(i: number) {
     const canvas = h('canvas'), text = h('b');
@@ -29,26 +30,36 @@ export function createLoopBox(sh: Shell, looper: Looper) {
     const el = h('div', { class: 'cell' }, undo, face);
     undo.hidden = true;
     const g = canvas.getContext('2d')!;
-    let hold = 0, undoAt = 0, x0 = 0, v0 = 0, mode: 'idle' | 'tap' | 'volume' = 'idle', last: LoopState | '' = '', seen = -1;
+    let hold = 0, still = false, moved = false, was = 0, undoAt = 0, x0 = 0, y0 = 0, v0 = 0, slop = DRAG_MOUSE, mode: 'idle' | 'tap' | 'volume' = 'idle', last: LoopState | '' = '', seen = -1;
 
     const offer = (on: boolean) => { undoAt = on ? performance.now() : 0; if (undo.hidden === on) { undo.hidden = !on; sh.layoutChanged(); } };
-    const clear = () => { looper.clear(i); offer(true); };
+    const clear = () => {
+      const { state } = looper.tracks[i];
+      if (state === 'empty') return; // and keep a still valid Undo
+      looper.clear(i);
+      offer(state === 'playing' || state === 'muted' || state === 'overdub'); // a take that never finished is gone
+    };
     const dub = () => { offer(false); looper.overdub(i); };
     const tap = () => { offer(false); looper.toggle(i); };
     bindGesture(face, {
-      start(x, _y, extra) {
+      start(x, y, extra, air) {
         const t = looper.tracks[i];
         mode = 'idle';
         if (extra) { dub(); return; }
         // Nothing to hold or drag on an empty cell, so it reacts at once.
         if (t.state === 'empty') { tap(); return; }
-        mode = 'tap'; x0 = x; v0 = t.volume; hold = performance.now();
+        mode = 'tap'; x0 = x; y0 = y; v0 = t.volume; slop = air ? DRAG_HAND : DRAG_MOUSE; hold = performance.now(); still = air; moved = true;
       },
-      move(x) {
-        if (mode === 'tap' && Math.abs(x - x0) > DRAG_START) { mode = 'volume'; hold = 0; x0 = x; }
-        if (mode === 'volume') looper.setVolume(i, clamp(v0 + (x - x0) / (innerWidth * 0.14)));
+      move(x, y) {
+        moved = true;
+        if (mode === 'tap' && Math.abs(x - x0) > slop && Math.abs(x - x0) > 1.5 * Math.abs(y - y0)) { mode = 'volume'; hold = 0; x0 = x; }
+        if (mode === 'volume') looper.setVolume(i, clamp(v0 + (x - x0) / (innerWidth * 0.18)));
       },
-      end(cancelled) { hold = 0; if (mode === 'tap' && !cancelled) tap(); mode = 'idle'; },
+      end(cancelled) {
+        // A hand that leaves the camera picture right after the pinch has tapped all the same.
+        const left = cancelled && still && hold > 0 && performance.now() - hold < 600;
+        hold = 0; if (mode === 'tap' && (!cancelled || left)) tap(); mode = 'idle';
+      },
       middle: dub,
     });
     face.addEventListener('keydown', e => {
@@ -60,6 +71,9 @@ export function createLoopBox(sh: Shell, looper: Looper) {
       el, clear, offer,
       update(audio: AudioAnalysis, counting: boolean, now: number) {
         const t = looper.tracks[i], { state } = t;
+        // A hand reports every frame, except while its fingers seem to open: that time does not count.
+        if (hold && still && !moved) hold += now - was;
+        moved = false; was = now;
         if (hold && now - hold >= HOLD_MS) { hold = 0; mode = 'idle'; clear(); }
         if (undoAt && now - undoAt > UNDO_MS) offer(false);
         if (state !== last) {

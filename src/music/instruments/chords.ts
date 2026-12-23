@@ -2,8 +2,8 @@ import type { AudioEngine, ChordParams, ScaleName } from '../../core/types';
 import { clamp, damp, remap } from '../../core/math';
 import { type Chord, SHAPES, chordsOf } from '../harmony';
 import { type Instrument, LOWER_EDGE, type MusicFrame, SIDE_EDGE } from '../instrument';
-import { ShapeLatch, handShape } from '../machines';
-import { deadzone } from '../mapping';
+import { ShapeLatch } from '../machines';
+import { AT_HAND, deadzone } from '../mapping';
 import { CYAN, type RGB, WHITE } from '../paint';
 
 const SIDES = ['left', 'right'] as const;
@@ -18,7 +18,6 @@ export class ChordsInstrument implements Instrument {
   private readonly latch = [new ShapeLatch(), new ShapeLatch()];
   private readonly p: ChordParams[] = SIDES.map((_, i) => ({ notes: [], level: 0, brightness: 0.5, attack: 0.35, motion: 0.25, pan: i ? 0.25 : -0.25 }));
   private readonly lit = new Float32Array(SHAPES); private readonly tag = [0, 0]; private readonly names = ['', ''];
-  private said = '';
   private last = 0;
 
   get armsFree(): boolean { return !this.latch[0].shape && !this.latch[1].shape; }
@@ -31,18 +30,16 @@ export class ChordsInstrument implements Instrument {
     if (key !== this.key || scale !== this.scale) { this.key = key; this.scale = scale; this.chords = chordsOf(key, scale); }
   }
   enter(): void {}
-  release(audio: AudioEngine): void { for (let i = 0; i < 2; i++) { this.latch[i].reset(); audio.chord(SIDES[i], null); } this.said = ''; }
-  readout(): string { return this.said; }
+  release(audio: AudioEngine): void { for (let i = 0; i < 2; i++) { this.latch[i].reset(); audio.chord(SIDES[i], null); } }
+  readout(): string { return this.armsFree ? '' : AT_HAND; }
 
   update(f: MusicFrame): void {
     const { key, scale } = f.ctx.settings;
     this.inKey(key, scale);
-    let changed = false;
     for (let i = 0; i < 2; i++) {
       const h = f.hands[i], latch = this.latch[i], p = this.p[i], was = latch.shape;
       // Only a dropout is bridged: a hand that goes to the controls stops playing.
-      if (h.live) latch.update(f.dt, h.fist ? 0 : handShape(h.raw.extended)); else if (h.captured || !h.usable) latch.reset();
-      if (latch.shape !== was) changed = true;
+      if (h.live) latch.update(f.dt, h.raw.curl, h.fist, f.gap); else if (h.captured || !h.usable) latch.reset();
       h.engaged = false;
       if (!latch.shape) { if (was) f.audio.chord(SIDES[i], null); continue; }
       const c = this.chords[latch.shape - 1];
@@ -51,7 +48,6 @@ export class ChordsInstrument implements Instrument {
       f.audio.chord(SIDES[i], p);
       if (latch.shape !== was) f.paint.ripple(h.at.palm.x, h.at.palm.y, 0.8);
     }
-    if (changed) this.said = SIDES.map((_, i) => (this.latch[i].shape ? this.names[i] : '')).filter(Boolean).join('  +  ');
     this.draw(f);
   }
 

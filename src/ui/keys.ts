@@ -2,7 +2,7 @@ import { INSTRUMENTS, LOOP_TRACKS, type ModeName } from '../core/types';
 
 export type KeyAction =
   | { do: 'instrument' | 'loop'; index: number }
-  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'camera' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' }
+  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'camera' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' | 'log' | 'perf' | 'calibrate3d' }
   /** Swallow the key: its default would do something surprising (scroll, reload, move focus). */
   | { do: 'nothing' };
 
@@ -35,6 +35,8 @@ export function mapKey(e: KeyLike, c: KeyContext): KeyAction | null {
     if (e.code === 'KeyH' && !e.repeat) return { do: 'help' };
     if (e.code === 'KeyF' && !e.repeat) return { do: 'fullscreen' };
     if (e.code === 'KeyR' && !e.repeat) return { do: 'recenter' };
+    if (e.code === 'KeyL' && !e.repeat) return { do: 'log' };
+    if (e.code === 'KeyP' && !e.repeat) return { do: 'perf' };
     return fKey || e.key === 'Tab' ? NOTHING : null;
   }
   if (e.key === 'Tab') return e.repeat ? NOTHING : { do: 'switchMode' };
@@ -45,12 +47,15 @@ export function mapKey(e: KeyLike, c: KeyContext): KeyAction | null {
   if (digit) return c.mode === 'music' && +digit[1] <= INSTRUMENTS.length ? { do: 'instrument', index: +digit[1] - 1 } : null;
   if (e.repeat) return e.code === 'Space' ? NOTHING : null;
   switch (e.code) {
-    case 'Space': return c.mode === 'music' ? { do: 'playStop' } : NOTHING;
+    case 'Space': return { do: 'playStop' }; // outside music mode: silences or brings back what still sounds
     case 'KeyT': return c.mode === 'music' ? { do: 'tap' } : null;
     case 'KeyR': return { do: 'recenter' };
     case 'KeyV': return { do: 'camera' };
     case 'KeyH': return { do: 'help' };
     case 'KeyF': return { do: 'fullscreen' };
+    case 'KeyL': return { do: 'log' };
+    case 'KeyP': return { do: 'perf' };
+    case 'KeyC': return { do: 'calibrate3d' };
     case 'Delete': case 'Backspace': return c.mode === 'workspace' ? { do: 'delete' } : null;
   }
   return null;

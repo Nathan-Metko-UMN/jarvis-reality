@@ -7,9 +7,10 @@ import { Decor } from './decor';
 import { createEnvironment } from './environment';
 import { FileSet, LoadError } from './files';
 import { GeometryClient } from './geometry-client';
-import { type InteractionHost, Interactor, type Pose, worldHalf } from './interaction';
+import { type GrabKind, type InteractionHost, Interactor, type Pose, type ReleaseInfo, type ReleaseReason, worldHalf } from './interaction';
 import { ModelLoader } from './loaders';
 import { Model, STYLES, type StyleName } from './model';
+import { Warmup } from './warmup';
 import { SAMPLE_NAMES, SAMPLE_TILT, type SampleKind, buildSample } from './samples';
 
 const HOME_Z = -3.5;
@@ -35,8 +36,8 @@ export interface ProgressDetail {
   done: boolean;
   cancel(): void;
 }
-export interface GrabDetail { id: string; name: string; side: Side; hands: number; position: Vec3 }
-export interface ReleaseDetail { id: string; name: string; side: Side; thrown: boolean }
+export interface GrabDetail { id: string; name: string; side: Side; hands: number; kind: GrabKind; position: Vec3 }
+export interface ReleaseDetail { id: string; name: string; side: Side; thrown: boolean; reason: ReleaseReason; kind: GrabKind; /** seconds it was held */ held: number }
 export interface ErrorDetail { name: string; message: string; fatal: boolean }
 export interface ChangeDetail { items: WorkspaceItemInfo[]; reason: 'add' | 'remove' | 'select' | 'style' | 'explode' | 'move' }
 
@@ -58,6 +59,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
   private readonly loader: ModelLoader;
   private readonly interactor = new Interactor(this);
   private readonly decor = new Decor();
+  private readonly warmup: Warmup;
   /** dissolving models: still drawn, no longer interactive */
   private readonly leaving = new Set<Model>();
   private readonly history: Entry[] = [];
@@ -79,6 +81,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     this.root.name = 'workspace';
     this.root.visible = false;
     this.loader = new ModelLoader(world.renderer ?? null, this.geometry);
+    this.warmup = new Warmup(world);
     this.root.add(this.decor.group);
     // The world normally lights its room and provides reflections; bring our own only if it does not.
     let lit = false;
@@ -95,7 +98,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     this.root.visible = true;
     if (!this.entered) {
       this.entered = true;
-      if (!this.bodies.length && !this.jobs) this.addSample('reactor');
+      if (!this.bodies.length && !this.jobs) this.sample('reactor', false);
     }
   }
   exit(): void { this.interactor.releaseAll(); this.root.visible = false; }
@@ -144,7 +147,9 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
       report('Building', 0.86);
       const asset = await buildAsset(m, this.geometry, (f) => report('Building', 0.86 + 0.14 * f));
       if (signal.aborted || this.disposed) { asset.release(); return; }
-      this.spawn(name, asset, new Quaternion().setFromEuler(new Euler(...FILE_TILT)));
+      const model = await this.prepare(name, asset, () => signal.aborted);
+      if (!model) return;
+      this.spawn(model, new Quaternion().setFromEuler(new Euler(...FILE_TILT)));
       for (const w of m.warnings) this.emit('error', { name: file.name, message: `${file.name} loaded, but some files are missing. ${w}`, fatal: false } satisfies ErrorDetail);
     } catch (e) {
       if (signal.aborted) return;
@@ -166,20 +171,34 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
   }
   get loading() { return this.jobs > 0; }
 
-  addSample(kind: SampleKind): void {
+  addSample(kind: SampleKind): void { this.sample(kind, true); }
+
+  /** undoable: the user asked for it. The model that is there at the start is not a step to take back. */
+  private sample(kind: SampleKind, undoable: boolean): void {
     const input: BuildInput = { root: buildSample(kind), unit: '' };
     this.jobs++;
     // samples go through the same queue-free builder, so they behave exactly like loaded files
-    buildAsset(input, this.geometry).then((asset) => {
+    buildAsset(input, this.geometry).then((asset) => this.prepare(SAMPLE_NAMES[kind], asset, () => false)).then((m) => {
       this.jobs--;
-      if (this.disposed) { asset.release(); return; }
+      if (!m) return;
       const [x, y, z] = SAMPLE_TILT[kind];
-      this.spawn(SAMPLE_NAMES[kind], asset, new Quaternion().setFromEuler(new Euler(x, y, z)));
-    }, (e) => { this.jobs--; console.error('[workspace] sample:', e); });
+      this.spawn(m, new Quaternion().setFromEuler(new Euler(x, y, z)), undoable);
+    }).catch((e) => { this.jobs--; console.error('[workspace] sample:', e); });
   }
 
-  private spawn(name: string, asset: ModelAsset, rot: Quaternion): Model {
+  /** A finished model that can be shown without a hitch, or null if it is not wanted any more. */
+  private async prepare(name: string, asset: ModelAsset, stop: () => boolean): Promise<Model | null> {
+    if (this.disposed) { asset.release(); return null; }
     const m = this.instantiate(name, asset);
+    if (!this.warmup.idle) {
+      await this.warmup.model(m.root, () => this.disposed || stop());
+      if (this.disposed || stop()) { m.dispose(); return null; }
+      void this.warmup.looks(this.decor.group);
+    }
+    return m;
+  }
+
+  private spawn(m: Model, rot: Quaternion, undoable = true): Model {
     m.quaternion.copy(rot); m.setScale(1);
     const wh = worldHalf(m, new Vector3());
     // the longest side is 2.2 units, but on a small laptop screen the room is only 1.9 units high
@@ -187,6 +206,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     const spot = this.freeSpot(wh.length() * s * 0.75);
     m.place(spot, rot, s);
     this.include(m, this.bodies.length);
+    if (undoable) this.push({ kind: 'add', model: m });
     this.select(m.id, 'add');
     this.world.pulse?.(m.position, 0.5);
     return m;
@@ -225,7 +245,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
   // ───────────── editing ─────────────
 
   items(): WorkspaceItemInfo[] {
-    return this.bodies.map((m) => ({ id: m.id, name: m.name, triangles: m.asset.triangles, selected: m === this.selected }));
+    return this.bodies.map((m) => ({ id: m.id, name: m.name, triangles: m.asset.triangles, selected: m === this.selected, explode: m.explode }));
   }
 
   select(id: string | null, reason: ChangeDetail['reason'] = 'select'): void {
@@ -242,13 +262,15 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     if (index < 0) return;
     this.interactor.releaseAll(m);
     this.bodies.splice(index, 1);
-    if (this.selected === m) this.selected = null;
+    this.deselect(m);
     this.leaving.add(m);
     m.dissolve(() => { this.leaving.delete(m); m.root.removeFromParent(); if (!this.disposed && !this.shares(m)) m.asset.freeGpu(); });
     this.push({ kind: 'delete', model: m, index });
     this.world.pulse?.(m.position, 0.8, 0xffb347);
     this.changed('remove');
   }
+  /** A single model left over needs no choosing; among several, guessing could make the next Delete hit the wrong one. */
+  private deselect(m: Model): void { if (this.selected === m) this.selected = this.bodies.length === 1 ? this.bodies[0] : null; }
   private shares(m: Model): boolean { return this.bodies.some((b) => b.asset === m.asset); }
 
   duplicateSelected(): void {
@@ -336,7 +358,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
       case 'add': {
         const i = this.bodies.indexOf(e.model);
         if (i >= 0) this.bodies.splice(i, 1);
-        if (this.selected === e.model) this.selected = null;
+        this.deselect(e.model);
         this.leaving.add(e.model);
         e.model.dissolve(() => this.destroy(e.model));
         this.changed('remove');
@@ -346,14 +368,14 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
 
   // ───────────── from the hands ─────────────
 
-  onGrab(b: Model, side: Side, hands: number, at: Vector3): void {
+  onGrab(b: Model, side: Side, hands: number, at: Vector3, kind: GrabKind): void {
     b.stopGlide();
     this.select(b.id);
     this.world.pulse?.(at, hands > 1 ? 0.35 : 0.22);
-    this.emit('grab', { id: b.id, name: b.name, side, hands, position: { x: at.x, y: at.y, z: at.z } } satisfies GrabDetail);
+    this.emit('grab', { id: b.id, name: b.name, side, hands, kind, position: { x: at.x, y: at.y, z: at.z } } satisfies GrabDetail);
   }
-  onRelease(b: Model, side: Side, thrown: boolean): void {
-    this.emit('release', { id: b.id, name: b.name, side, thrown } satisfies ReleaseDetail);
+  onRelease(b: Model, side: Side, info: ReleaseInfo): void {
+    this.emit('release', { id: b.id, name: b.name, side, ...info } satisfies ReleaseDetail);
   }
   onMoved(before: Pose[]): void { this.push({ kind: 'pose', poses: before }); this.changed('move'); }
   onDoublePinch(b: Model): void { this.select(b.id); this.cycleStyle(); this.world.pulse?.(b.position, 0.4); }
@@ -385,7 +407,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     for (const m of all) m.dispose();
     this.bodies.length = 0; this.history.length = 0; this.leaving.clear(); this.listeners.clear();
     this.selected = null;
-    this.decor.dispose(); this.loader.dispose(); this.geometry.dispose(); this.env?.dispose();
+    this.warmup.dispose(); this.decor.dispose(); this.loader.dispose(); this.geometry.dispose(); this.env?.dispose();
     this.root.removeFromParent();
   }
 }

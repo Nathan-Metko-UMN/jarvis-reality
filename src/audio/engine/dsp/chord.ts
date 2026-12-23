@@ -134,7 +134,7 @@ export class ChordBank {
     for (let o = 0; o < n; o += BLOCK) {
       const m = Math.min(BLOCK, n - o), k = smoothK(0.02, sr, m), held = this.count > 0;
       const lv = this.level.step(held ? clampN(c.level, 0, 1) : this.level.y, k);
-      const g = 0.62 * lv * (0.3 + 0.7 * lv) * this.share.step(share, smoothK(0.03, sr, m));
+      const g = 0.87 * lv * (0.3 + 0.7 * lv) * this.share.step(share, smoothK(0.03, sr, m));
       const b = this.bright.step(clampN(c.brightness, 0, 1), k), a = this.attack.step(clampN(c.attack, 0, 1), k);
       const mo = this.motion.step(clampN(c.motion, 0, 1), smoothK(0.08, sr, m)), p = this.pan.step(clampN(c.pan, -1, 1), k);
       for (const v of this.voices) if (v.phase !== Phase.Idle) v.render(L, R, o, m, g, b, a, mo, p);

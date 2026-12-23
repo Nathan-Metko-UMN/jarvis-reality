@@ -108,6 +108,12 @@ export function synthesizeHand(side: Side, pose: HandPose, out: Float64Array, pi
   return out;
 }
 
+/** Where thumb and index of such a hand meet, from its palm. */
+export function meetingPoint(side: Side, pose: Partial<HandPose> = {}): Vec3 {
+  const p = synthesizeHand(side, { ...pose, palm: { x: 0, y: 0, z: 0 }, pinch: 1 }, new Float64Array(63));
+  return { x: (p[12] + p[24]) / 2, y: (p[13] + p[25]) / 2, z: (p[14] + p[26]) / 2 };
+}
+
 /** Rz * Ry * Rx */
 export function eulerQuat(x: number, y: number, z: number): Quat {
   const cx = Math.cos(x / 2), sx = Math.sin(x / 2), cy = Math.cos(y / 2), sy = Math.sin(y / 2), cz = Math.cos(z / 2), sz = Math.sin(z / 2);

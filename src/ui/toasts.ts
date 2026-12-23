@@ -35,6 +35,8 @@ export function createToasts() {
       setClass(s.bar, 'unknown', fraction === null);
       if (fraction !== null) setVar(s.bar, '--p', fraction);
     },
+    /** Tips and good news have no business in front of a screen that has just opened; errors stay. */
+    hush() { for (const t of box.querySelectorAll('.toast:not(.busy, .error)')) t.remove(); },
     clearProgress() { for (const s of sticky.values()) remove(s.el); sticky.clear(); },
     dispose() { for (const t of timers) clearTimeout(t); box.remove(); },
   };

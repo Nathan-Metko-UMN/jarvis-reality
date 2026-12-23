@@ -33,11 +33,11 @@ export function createWorkspacePanel(sh: Shell) {
     tile(k, k[0].toUpperCase() + k.slice(1), `Add the ${k} sample`, () => { ws.addSample(k); sh.closePanel(); })));
   const add = tile('add', 'Add', 'Add a sample model', () => sh.togglePanel(samples, add));
 
-  const explodes = new Map<string, number>();
-  let selected: string | null = null;
   const amount = slider({ label: 'Pull the parts apart', min: 0, max: 1, step: 0.01, value: 0, format: v => `${Math.round(v * 100)}%`,
-    onInput: v => { if (selected) explodes.set(selected, v); ws.setExplode(v); } });
-  const apart = h('div', { class: 'panel explode', 'data-air': 'surface', 'aria-label': 'Explode', hidden: true }, amount.el);
+    onInput: v => ws.setExplode(v) });
+  const apart = h('div', { class: 'panel explode', 'data-air': 'surface', 'aria-label': 'Explode', hidden: true, onopen: () => follow() }, amount.el);
+  /** The hands, undo and reset change it as well. */
+  const follow = () => amount.set(ws.items().find(i => i.selected)?.explode ?? 0);
   const explode = tile('explode', 'Explode', 'Pull the parts of the selected model apart', () => sh.togglePanel(apart, explode));
 
   const forSelection = [
@@ -49,7 +49,7 @@ export function createWorkspacePanel(sh: Shell) {
   ];
   // Stays after a delete, when nothing is selected any more but there is something to take back.
   const undo = tile('undo', 'Undo', 'Undo the last change (Ctrl+Z)', () => ws.undo());
-  const tools = h('nav', { class: 'column right tools-col', 'aria-label': 'Models' }, tile('open', 'Open', 'Open 3D files (Ctrl+O)', () => sh.openFiles()), slot(add, samples), h('hr'), ...forSelection, undo);
+  const tools = h('nav', { class: 'column right tools-col', 'data-edge': 'right', 'aria-label': 'Models' }, tile('open', 'Open', 'Open 3D files (Ctrl+O)', () => sh.openFiles()), slot(add, samples), h('hr'), ...forSelection, undo);
   const line = tools.querySelector('hr')!;
 
   const list = h('div', { class: 'column left items', 'data-air': 'scroll', role: 'listbox', 'aria-label': 'Loaded models' });
@@ -66,7 +66,6 @@ export function createWorkspacePanel(sh: Shell) {
       rows.clear();
       list.replaceChildren(...items.map(row));
       if (grew) list.scrollTop = list.scrollHeight;
-      for (const id of explodes.keys()) if (!rows.has(id)) explodes.delete(id);
     }
     const sel = items.find(i => i.selected) ?? null;
     for (const [id, b] of rows) { setClass(b, 'on', id === sel?.id); b.setAttribute('aria-selected', String(id === sel?.id)); }
@@ -74,7 +73,7 @@ export function createWorkspacePanel(sh: Shell) {
     for (const el of forSelection) el.hidden = !sel;
     undo.hidden = !sel && !removed; line.hidden = undo.hidden;
     if (!sel && !apart.hidden) sh.closePanel();
-    if ((sel?.id ?? null) !== selected) { selected = sel?.id ?? null; amount.set(selected ? explodes.get(selected) ?? 0 : 0); }
+    amount.set(sel?.explode ?? 0);
     sh.layoutChanged();
   }
   function row(i: WorkspaceItemInfo) {

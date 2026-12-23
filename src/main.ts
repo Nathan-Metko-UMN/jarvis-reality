@@ -1,11 +1,17 @@
+import { createPacer } from './core/pacer';
+import { saveFile, unsavedTakes } from './core/save';
 import { createSettings, screenInfo } from './core/settings';
 import type { FrameContext, Mode, ModeName, ScreenInfo, Settings, Tracker, ViewName } from './core/types';
+import { createDiag, type Part } from './diag';
+import { describeMachine } from './diag/machine';
+import { watchApp } from './diag/watch';
 import { createTracker, createSimTracker } from './tracking';
 import { createWorld } from './world';
 import { createWorkspace } from './workspace';
 import { createAudioEngine } from './audio';
 import { createMusicMode } from './music';
 import { createUI } from './ui';
+import { stampedName } from './ui/tempo';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const settings = createSettings();
@@ -25,6 +31,14 @@ const modes: Record<ModeName, Mode> = { workspace, music };
 let mode: ModeName = 'workspace';
 for (const m of Object.values(modes)) { world.scene.add(m.root); m.root.visible = false; }
 
+const diag = createDiag({
+  version: __APP_VERSION__, settings, save: saveFile,
+  describe: () => describeMachine(world.renderer.getContext(), tracker, camera.diagnostics),
+  probe: () => ({ drawing: world.diagnostics, mode, instrument: music.instrument, away: paused, delegate: camera.diagnostics.delegate, head: tracker === camera ? camera.head : sim.head }),
+});
+watchApp(diag, { camera, sim, music, workspace, ui: document.getElementById('ui')! });
+camera.onRaw(diag.record);
+
 // Whichever tracker is live; the UI and modes never need to know about the switch.
 const statusSubs = new Set<(s: Tracker['status']) => void>();
 for (const t of [camera, sim]) t.onStatus(s => { if (t === tracker) statusSubs.forEach(cb => cb(s)); });
@@ -38,16 +52,28 @@ const activeTracker: Tracker = {
   stop: () => tracker.stop(),
   listCameras: () => camera.listCameras(),
   update: (dt, now) => tracker.update(dt, now),
-  recenter: () => tracker.recenter(),
+  recenter: () => { const { x, y, z } = tracker.frame.head.eye; diag.event('recenter', { x, y, z }); tracker.recenter(); },
   configure: (s, i) => { camera.configure(s, i); sim.configure(s, i); },
   onStatus: cb => { statusSubs.add(cb); return () => statusSubs.delete(cb); },
 };
 
 /** Browsers only allow sound after a user gesture; Electron allows it straight away. */
-const wakeAudio = () => audio.start().catch(err => {
-  console.error('audio', err);
-  ui.toast('Sound could not start. Check that a speaker or headphones are connected.', 'error');
-});
+const wakeAudio = () => {
+  asleep = false; quiet = 0;
+  return audio.start().catch(err => {
+    console.error('audio', err);
+    ui.toast('Sound could not start. Check that a speaker or headphones are connected.', 'error');
+  });
+};
+/** A silent audio engine still costs a tenth of a core, so it sleeps when nothing can be heard outside music mode. */
+let asleep = true, quiet = 0;
+const SLEEP_AFTER = 5; // seconds: the reverb has died away by then
+function restAudio(dt: number) {
+  const playing = audio.transport.running && (audio.drums.playing || audio.looper.tracks.some(t => t.state !== 'empty' && t.state !== 'muted'));
+  if (playing || audio.capturing || audio.voice.state === 'on') { quiet = 0; if (asleep && playing) void wakeAudio(); }
+  else if (mode === 'music' && !paused) quiet = 0;
+  else if (!asleep && (quiet += dt) > SLEEP_AFTER) { asleep = true; void audio.suspend(); }
+}
 
 const viewFor = (): ViewName => (settings.value[mode === 'music' ? 'arMusic' : 'arWorkspace'] ? 'ar' : 'room');
 /** In AR the camera picture is flat, so head parallax would slide holograms off the real hands. */
@@ -55,14 +81,44 @@ let effective: Readonly<Settings> = settings.value;
 
 function setMode(next: ModeName) {
   if (next === mode && modes[mode].root.visible) return;
-  modes[mode].exit(); modes[mode].root.visible = false;
+  if (!paused) { modes[mode].exit(); modes[mode].root.visible = false; }
   mode = next;
-  modes[mode].root.visible = true; modes[mode].enter();
+  if (!paused) { modes[mode].root.visible = true; modes[mode].enter(); }
   world.setMode(mode);
   applySettings();
-  if (mode === 'music') void wakeAudio();
+  diag.event('mode', { to: mode });
+  if (mode === 'music' && !paused) void wakeAudio();
 }
 
+// The mode lets go of the microphone and of held notes while the start screen covers it or the window is minimised.
+let covered = false, hidden = false, paused = false;
+/** What the start screen interrupted. A minimised window keeps beat, loops and recording: people listen while they do something else. */
+let interrupted = { drums: false, clock: false };
+function syncPause() {
+  if (paused === (covered || hidden)) return;
+  paused = !paused;
+  if (paused) { modes[mode].exit(); modes[mode].root.visible = false; }
+  else { modes[mode].root.visible = true; modes[mode].enter(); if (mode === 'music') void wakeAudio(); }
+}
+function suspend() {
+  if (covered) return;
+  covered = true; diag.event('suspend');
+  interrupted = { drums: audio.drums.playing, clock: audio.transport.running };
+  syncPause();
+  audio.drums.playing = false; audio.transport.stop(); // silences the loops too and keeps them
+}
+function resume() {
+  if (!covered) return;
+  covered = false; diag.event('resume');
+  if (interrupted.clock) audio.transport.start();
+  audio.drums.playing = interrupted.drums;
+  syncPause();
+}
+addEventListener('jarvis:hidden', () => { hidden = true; diag.event('window', { shown: false }); syncPause(); });
+addEventListener('jarvis:shown', () => { if (hidden) { hidden = false; diag.event('window', { shown: true }); syncPause(); } });
+
+/** pictures of the 3D scene per second */
+let drawnFps = 0;
 let detachMouse: (() => void) | null = null;
 async function startCamera(deviceId?: string) {
   detachMouse?.(); detachMouse = null;
@@ -82,7 +138,8 @@ const toggleFullscreen = () => {
 const ui = createUI({
   root: document.getElementById('ui')!, settings, tracker: activeTracker, audio, workspace, music,
   getMode: () => mode, setMode, startCamera, startMouseMode, toggleFullscreen,
-  quit: () => window.close(), version: __APP_VERSION__,
+  quit: () => window.close(), version: __APP_VERSION__, suspend, resume, log: diag, pictureFps: () => drawnFps,
+  head: () => (tracker === camera ? camera.head : sim.head),
 });
 
 function applySettings() {
@@ -90,6 +147,8 @@ function applySettings() {
   const view = viewFor();
   effective = view === 'ar' ? { ...settings.value, parallax: 0 } : settings.value;
   activeTracker.view = view;
+  // Finding the arms costs more than hands and face together, and only the arm effects use them.
+  camera.arms = mode === 'music' && settings.value.armFx;
   activeTracker.configure(effective, info);
   world.applySettings(effective);
   world.resize(innerWidth, innerHeight, info);
@@ -115,22 +174,52 @@ function guard(name: string, fn: () => void) {
     if (now - (failures.get(name) ?? -1e9) > 1000) { failures.set(name, now); console.error(`[${name}]`, err); }
   }
 }
+const pacer = createPacer();
+let undrawn = 0, mark = 0, drawnCount = 0, drawnSince = 0;
+const timed = (part: Part, fn: () => void) => { guard(part, fn); const t = performance.now(); diag.cost(part, t - mark); mark = t; };
 function frame(now: number) {
   requestAnimationFrame(frame);
+  mark = performance.now();
   ctx.dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   ctx.time += ctx.dt;
-  guard('tracker', () => tracker.update(ctx.dt, now));
+  const load = tracker === camera ? camera.load() : null;
+  timed('tracker', () => tracker.update(ctx.dt, now));
   ctx.tracking = tracker.frame; ctx.settings = effective; ctx.screen = info;
   ctx.view = tracker.view; ctx.video = tracker.video;
-  guard('audio', () => audio.update(ctx.dt));
+  timed('audio', () => { audio.update(ctx.dt); restAudio(ctx.dt); });
   ctx.audio = audio.analysis;
-  guard('ui', () => ui.update(ctx));
+  timed('ui', () => ui.update(ctx));
   ctx.uiCapture = ui.capture;
-  guard('mode', () => modes[mode].update(ctx));
-  guard('world', () => world.update(ctx));
+  timed('mode', () => { if (!paused) modes[mode].update(ctx); });
+  guard('world', () => world.setLoad(load));
+  undrawn += ctx.dt;
+  const draw = pacer.shouldDraw(now, load?.loading ?? false);
+  if (draw) {
+    const dt = ctx.dt;
+    ctx.dt = Math.min(0.1, undrawn); undrawn = 0;
+    timed('world', () => world.update(ctx));
+    ctx.dt = dt; drawnCount++;
+  }
+  if (now - drawnSince >= 1000) { drawnFps = (drawnCount * 1000) / (now - drawnSince); drawnCount = 0; drawnSince = now; }
+  diag.frame(now, ctx, draw ? world.diagnostics.eye : null, load);
 }
 requestAnimationFrame(frame);
-addEventListener('beforeunload', () => { camera.stop(); });
+addEventListener('beforeunload', () => { diag.close(); camera.stop(); });
+
+/** Called by electron/main.cjs when the window is about to close. */
+const closingApi = {
+  /** true: something must be saved first */
+  closing() { if (audio.capturing || unsavedTakes.size) return true; diag.close(); return false; },
+  async finish() {
+    try {
+      if (audio.capturing) unsavedTakes.add(await audio.stopCapture());
+      for (const take of [...unsavedTakes]) await saveFile(take, stampedName(new Date()));
+      diag.close();
+      return true;
+    } catch (e) { console.error('recording', e); return false; }
+  },
+  stay() { ui.toast('The recording is not saved yet. It is tried again when you close the app.', 'error'); },
+};
 
 // Used by the end-to-end tests and handy in dev tools.
-Object.assign(window, { __jarvis: { sim, camera, world, audio, workspace, music, settings, ui, ctx, setMode, startMouseMode, startCamera } });
+Object.assign(window, { __jarvisHost: closingApi, __jarvis: { diag, sim, camera, world, audio, workspace, music, settings, ui, ctx, setMode, startMouseMode, startCamera, suspend, resume, get paused() { return paused; } } });

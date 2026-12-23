@@ -35,15 +35,21 @@ export function createStart(sh: Shell, onEnter: (how: 'camera' | 'mouse') => voi
   const loading = h('div', { class: 'loading', role: 'status' }, loadBar, loadText);
   const errTitle = h('h2'), errSteps = h('ol'), errCams = h('div', { class: 'cams' }), errDetail = h('small');
   const error = h('div', { class: 'error-card', role: 'alert' }, h('div', { class: 'err-ic', html: icon('warn') }), h('div', {}, errTitle, errSteps, errCams, errDetail));
+  const left = h('div', { class: 'privacy' }, h('span', {}, 'Jarvis Reality did not close normally last time.'),
+    button({ label: 'Save test log', class: 'small ghost', onclick: () => void saveLast() }));
+  async function saveLast() {
+    try { sh.toast(`Saved to ${await deps.log.saveLast!()}`, 'success'); left.hidden = true; sh.layoutChanged(); }
+    catch (e) { sh.toast(`The log could not be saved. ${(e as Error)?.message ?? ''}`, 'error'); }
+  }
   const el = h('div', { class: 'screen start' },
     h('div', { class: 'start-body' },
       h('h1', {}, 'Jarvis Reality'),
       h('p', { class: 'lead' }, 'Play music and hold 3D models with your bare hands.'),
       error, loading,
-      h('div', { class: 'row' }, go, mouse),
+      h('div', { class: 'row' }, go, mouse), left,
       h('p', { class: 'privacy', html: icon('lock') }, PRIVACY)),
     h('div', { class: 'version' }, `v${deps.version}`));
-  loading.hidden = error.hidden = true;
+  loading.hidden = error.hidden = true; left.hidden = !deps.log.saveLast;
 
   function start(id?: string) {
     if (waiting) return;
@@ -81,9 +87,13 @@ export function createStart(sh: Shell, onEnter: (how: 'camera' | 'mouse') => voi
   function sync(s: TrackerStatus) {
     if (waiting && s === stale) return; // still the outcome of the previous attempt
     if (s.kind === 'error') { if (waiting || lastError === '') fail(s.code, s.message); return; }
-    if (!waiting) return;
-    if (s.kind === 'running') { waiting = false; loading.hidden = true; go.disabled = false; onEnter('camera'); return; }
+    if (s.kind === 'running') { waiting = false; loading.hidden = error.hidden = true; go.disabled = false; onEnter('camera'); return; }
     if (s.kind === 'loading') {
+      if (!waiting) { // the tracker started by itself because a camera was plugged in
+        waiting = true; since = performance.now(); stale = null; lastError = '';
+        error.hidden = true; loading.hidden = false; go.disabled = true;
+        sh.layoutChanged();
+      }
       const pct = /(\d{1,3})\s*%/.exec(s.message);
       const slow = performance.now() - since > 12000 ? '. The first start can take half a minute' : '';
       setText(loadText, (s.message.replace(/\s*\((?:GPU|CPU)\)/, '') || 'Loading hand and face tracking') + slow);

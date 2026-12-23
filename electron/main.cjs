@@ -1,5 +1,7 @@
-const { app, BrowserWindow, protocol, session, shell, Menu, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, dialog, Menu, powerMonitor, powerSaveBlocker, protocol, screen, session, shell } = require('electron');
 const path = require('node:path');
+const os = require('node:os');
+const { existsSync, mkdirSync } = require('node:fs');
 const fs = require('node:fs/promises');
 
 // JARVIS_DIST lets tests run another build; ignored in the packaged app.
@@ -43,6 +45,65 @@ async function serve(request) {
   } catch { return new Response('Not found', { status: 404 }); }
 }
 
+// ───────── talking to the page: there is no preload, so everything is a DOM event with plain data
+const tell = (win, name, detail) => {
+  if (!win.isDestroyed()) win.webContents.executeJavaScript(`dispatchEvent(new CustomEvent(${JSON.stringify('jarvis:' + name)}, { detail: ${JSON.stringify(detail ?? null)} }))`).catch(() => {});
+};
+/** A page that hangs or crashed must never keep the window open. */
+const ask = (win, code, ms) => Promise.race([win.webContents.executeJavaScript(code).catch(() => null), new Promise(r => setTimeout(r, ms, null))]);
+
+/** Facts for the test log that a page cannot find out by itself. */
+let lastExit;
+const hostInfo = win => {
+  const d = screen.getDisplayMatching(win.getBounds());
+  return { hz: Math.round(d.displayFrequency), ratio: d.scaleFactor, processor: os.cpus()[0]?.model.trim(), memoryGB: Math.round(os.totalmem() / 2 ** 30),
+    battery: powerMonitor.isOnBatteryPower(), windows: os.release(), electron: process.versions.electron, lastExit };
+};
+
+// ───────── saving without a dialog
+const saving = new Set();
+/** Short enough for a message, and without the user name. */
+const shown = file => { const r = path.relative(app.getPath('home'), file); return r.startsWith('..') || path.isAbsolute(r) ? file : r; };
+/** Tests save here, and no folder window opens for them. */
+const TEST_DIR = !app.isPackaged && process.env.JARVIS_SAVE_DIR;
+function freePath(name) {
+  const music = path.extname(name).toLowerCase() === '.wav';
+  const folders = TEST_DIR ? [() => TEST_DIR] : music
+    ? [() => path.join(app.getPath('music'), 'Jarvis Reality'), () => path.join(app.getPath('documents'), 'Jarvis Reality'), () => app.getPath('downloads')]
+    : [() => app.getPath('downloads'), () => app.getPath('documents'), () => app.getPath('desktop')];
+  for (const folder of folders) try {
+    const dir = folder(), { name: base, ext } = path.parse(name);
+    mkdirSync(dir, { recursive: true });
+    for (let i = 1; ; i++) { const p = path.join(dir, i > 1 ? `${base} (${i})${ext}` : name); if (!existsSync(p)) return p; }
+  } catch { /* this folder is missing or read-only: next one */ }
+  return null;
+}
+function onDownload(_e, item, wc) {
+  const win = BrowserWindow.fromWebContents(wc), url = item.getURL(), file = freePath(path.basename(item.getFilename()));
+  if (!file) { item.cancel(); if (win) tell(win, 'saved', { url, ok: false, path: '' }); return; }
+  item.setSavePath(file);
+  saving.add(item);
+  item.once('done', (_e2, state) => {
+    saving.delete(item);
+    if (win) tell(win, 'saved', { url, ok: state === 'completed', path: shown(file) });
+    if (state === 'completed' && file.endsWith('.json') && !TEST_DIR) shell.showItemInFolder(file);
+  });
+}
+
+/** Closing: a running recording is saved first. */
+async function leave(win) {
+  if (await ask(win, 'window.__jarvisHost?.closing()', 1500)) {
+    const ok = await ask(win, 'window.__jarvisHost.finish()', 30000);
+    if (ok === false && !win.isDestroyed()) {
+      const { response } = await dialog.showMessageBox(win, { type: 'warning', message: 'The recording could not be saved.', detail: 'Closing now throws it away.',
+        buttons: ['Keep the app open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true });
+      if (response === 0) { void ask(win, 'window.__jarvisHost.stay()', 1000); return; }
+    }
+  }
+  for (let i = 0; saving.size && i < 50; i++) await new Promise(r => setTimeout(r, 100));
+  if (!win.isDestroyed()) win.destroy();
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 960, minHeight: 600, show: false,
@@ -56,7 +117,20 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) e.preventDefault(); });
-  win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') win.reload(); });
+  win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') { lastExit = d.reason; win.reload(); } });
+  win.webContents.on('did-finish-load', () => tell(win, 'host', hostInfo(win)));
+  for (const e of ['on-battery', 'on-ac', 'resume']) powerMonitor.on(e, () => { if (!win.isDestroyed()) tell(win, 'host', hostInfo(win)); });
+  win.on('moved', () => tell(win, 'host', hostInfo(win)));
+  // The page cannot notice being minimised: background throttling is off, so it stays "visible".
+  for (const e of ['minimize', 'hide']) win.on(e, () => tell(win, 'hidden'));
+  for (const e of ['restore', 'show']) win.on(e, () => tell(win, 'shown'));
+  let leaving = false;
+  win.on('close', e => {
+    e.preventDefault();
+    if (leaving) return;
+    leaving = true;
+    void leave(win).catch(() => win.destroy()).finally(() => { leaving = false; });
+  });
   win.webContents.on('before-input-event', (_e, i) => {
     if (i.type === 'keyDown' && i.key === 'F12') win.webContents.toggleDevTools();
   });
@@ -79,8 +153,11 @@ else {
       cb(ours(wc, d.requestingUrl) && (perm === 'fullscreen' || perm === 'media')));
     session.defaultSession.setPermissionCheckHandler((wc, perm, origin) =>
       ours(wc, origin) && (perm === 'fullscreen' || perm === 'media'));
+    session.defaultSession.on('will-download', onDownload);
+    app.on('child-process-gone', (_e, d) => { for (const win of BrowserWindow.getAllWindows()) tell(win, 'process-gone', { type: d.type, reason: d.reason }); });
     powerSaveBlocker.start('prevent-display-sleep');
     createWindow();
   });
-  app.on('window-all-closed', () => app.quit());
+  // The process can linger for a few seconds; without this, starting the app again in that time would silently do nothing.
+  app.on('window-all-closed', () => { app.releaseSingleInstanceLock(); app.quit(); });
 }

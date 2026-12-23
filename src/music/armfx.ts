@@ -1,12 +1,14 @@
 import type { AudioEngine } from '../core/types';
 import { clamp, damp, lerp } from '../core/math';
 import { type MusicFrame, Label } from './instrument';
-import { ArmFxMachine, readArms } from './machines';
+import { ArmFxMachine, TopExit, readArms } from './machines';
+import { toStage } from './mapping';
 import { AMBER, CYAN, WHITE } from './paint';
 
 /** Arms up = riser, high-pass and reverb build; arms dropped = impact. Arms wide = width and space. */
 export class ArmFx {
   readonly machine = new ArmFxMachine();
+  private readonly exits = [new TopExit(), new TopExit()] as const; private readonly at = { x: 0, y: 0 };
   private readonly arms = { left: null as number | null, right: null as number | null, spread: 0 };
   /** FX values to go back to; captured when the first arm effect starts */
   private readonly base = { filter: 0.5, reverb: 0.2, width: 0.5, riser: 0 };
@@ -18,7 +20,7 @@ export class ArmFx {
   get building(): boolean { return this.machine.state === 'build'; }
 
   release(audio: AudioEngine): void {
-    this.machine.reset(); this.amount = this.shown = 0;
+    this.machine.reset(); this.exits[0].reset(); this.exits[1].reset(); this.amount = this.shown = 0;
     if (this.on) { this.on = false; audio.setFx(this.base); }
   }
 
@@ -27,6 +29,8 @@ export class ArmFx {
     const { audio, dt } = f, m = this.machine;
     if (f.ctx.settings.armFx) {
       readArms(f.ctx, skipL, skipR, this.arms);
+      if (this.leftThroughTop(f, 0, skipL)) this.arms.left = 1;
+      if (this.leftThroughTop(f, 1, skipR)) this.arms.right = 1;
       if (m.update(dt, this.arms.left, this.arms.right, this.arms.spread, busy) === 'drop') {
         this.amount = 0; // snap open rather than ease
         audio.setFx(this.base); audio.drop(clamp(0.45 + m.build * 1.1));
@@ -47,6 +51,13 @@ export class ArmFx {
       if (!active) this.on = false;
     }
     this.draw(f);
+  }
+
+  private leftThroughTop(f: MusicFrame, i: 0 | 1, skip: boolean): boolean {
+    const { hands, arms } = f.ctx.tracking, h = i ? hands.right : hands.left, e = this.exits[i];
+    if (skip) { e.reset(); return false; }
+    toStage(h.palm, f.s, this.at);
+    return e.update(f.dt, h.present, this.at.y, (i ? arms.right : arms.left).present ? (i ? this.arms.right : this.arms.left) : null);
   }
 
   /** One thin gauge near the top while the tension builds. */

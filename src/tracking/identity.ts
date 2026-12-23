@@ -1,25 +1,26 @@
 /** Decides which detection is the user's left and right hand. Position continuity first, the model's label second. */
 import type { Side } from '../core/types';
 
-export interface Detection { x: number; y: number; size: number; label: Side; score: number }
-interface Slot { x: number; y: number; vx: number; vy: number; t: number; live: boolean; against: number }
+export interface Detection { x: number; y: number; size: number; label: Side; score: number; /** thumb to index finger, palm lengths */ gap?: number }
+interface Slot { x: number; y: number; vx: number; vy: number; t: number; live: boolean; against: number; size: number; close: boolean; gap: number }
 
-const MEMORY_MS = 350;
+/** A hand that vanished next to the other one is most likely behind it and will come out again. */
+const MEMORY_MS = 350, HIDDEN_MS = 3000;
 const other = (s: Side): Side => (s === 'left' ? 'right' : 'left');
 /** The label may overrule continuity after disagreeing this long (seconds): the hand was picked up wrongly. */
 const RELABEL_AFTER = 0.7;
 
 export class HandAssigner {
   private readonly slots: Record<Side, Slot> = {
-    left: { x: 0, y: 0, vx: 0, vy: 0, t: 0, live: false, against: 0 },
-    right: { x: 0, y: 0, vx: 0, vy: 0, t: 0, live: false, against: 0 },
+    left: { x: 0, y: 0, vx: 0, vy: 0, t: -1e9, live: false, against: 0, size: 0, close: false, gap: 1 },
+    right: { x: 0, y: 0, vx: 0, vy: 0, t: -1e9, live: false, against: 0, size: 0, close: false, gap: 1 },
   };
   reset() { this.slots.left.live = this.slots.right.live = false; }
 
   /** Coordinates are in raw image widths (y scaled by the same factor). Returns indices into `d`, -1 = none. */
   assign(d: readonly Detection[], t: number): Record<Side, number> {
     const out: Record<Side, number> = { left: -1, right: -1 };
-    for (const s of ['left', 'right'] as const) if (t - this.slots[s].t > MEMORY_MS) this.slots[s].live = false;
+    for (const s of ['left', 'right'] as const) if (t - this.slots[s].t > (this.slots[s].close ? HIDDEN_MS : MEMORY_MS)) this.slots[s].live = false;
     const L = this.slots.left, R = this.slots.right;
     const idx = dedupe(d, L.live && R.live);
     const dist = (s: Side, i: number) => {
@@ -28,6 +29,14 @@ export class HandAssigner {
     };
     // How far a hand can plausibly have moved since it was last seen.
     const gate = (s: Side) => 0.16 + 1.6 * Math.min(0.35, (t - this.slots[s].t) / 1000);
+    // A closed pinch does not come back as an open hand somewhere else: that is the other one.
+    const opened = (s: Side, i: number) => this.slots[s].gap < 0.35 && (d[i].gap ?? 0) > this.slots[s].gap + 0.3;
+    // One that says it is the other hand has to be about where this one was. So has one that lay still when it was last
+    // seen, while the other hand was about.
+    const mine = (s: Side, i: number) => {
+      const k = this.slots[s], still = t - this.slots[other(s)].t < 3000 && Math.hypot(k.vx, k.vy) < 0.15;
+      return dist(s, i) < Math.min(gate(s), opened(s, i) && t - this.slots[other(s)].t < 3000 ? (d[i].label !== s ? 0.06 : 0.1) : d[i].label !== s ? 0.16 : still ? 0.2 : 9);
+    };
 
     if (idx.length === 2) {
       const [a, b] = idx;
@@ -40,9 +49,9 @@ export class HandAssigner {
       } else if (L.live || R.live) {
         const s: Side = L.live ? 'left' : 'right';
         const near = dist(s, a) <= dist(s, b) ? a : b, far = near === a ? b : a;
-        const same = dist(s, near) < gate(s);
-        out[same ? s : d[near].label] = near;
-        out[same ? other(s) : other(d[near].label)] = far;
+        const same = mine(s, near);
+        out[same ? s : other(s)] = near;
+        out[same ? other(s) : s] = far;
       } else if (d[a].label !== d[b].label) {
         out[d[a].label] = a; out[d[b].label] = b;
       } else {
@@ -54,11 +63,12 @@ export class HandAssigner {
       const a = idx[0];
       let side = d[a].label;
       if (L.live && R.live) {
-        const dl = dist('left', a), dr = dist('right', a);
-        side = Math.abs(dl - dr) < 0.05 ? d[a].label : dl < dr ? 'left' : 'right';
+        // One went behind the other. Place, size and label each point at the one in front; none is sure by itself.
+        const cost = (s: Side) => dist(s, a) + 0.12 * Math.min(1, Math.abs(Math.log(d[a].size / (this.slots[s].size || d[a].size)))) + (d[a].label === s ? 0 : 0.08) + (opened(s, a) ? 0.15 : 0);
+        side = cost('left') < cost('right') ? 'left' : 'right';
       } else if (L.live || R.live) {
         const s: Side = L.live ? 'left' : 'right';
-        if (dist(s, a) < gate(s)) side = s;
+        side = mine(s, a) ? s : d[a].label;
       }
       out[side] = a;
     }
@@ -80,8 +90,12 @@ export class HandAssigner {
       if (k.live && dt > 0) {
         k.vx += ((d[i].x - k.x) / dt - k.vx) * 0.5; k.vy += ((d[i].y - k.y) / dt - k.vy) * 0.5;
       } else k.vx = k.vy = 0;
+      k.size = k.live && k.size ? k.size + (d[i].size - k.size) * Math.min(1, dt * 6) : d[i].size;
+      k.gap = k.live ? k.gap + ((d[i].gap ?? 1) - k.gap) * Math.min(1, dt * 8) : d[i].gap ?? 1;
       k.x = d[i].x; k.y = d[i].y; k.t = t; k.live = true;
     }
+    const l = d[out.left], r = d[out.right];
+    if (l && r) this.slots.left.close = this.slots.right.close = Math.hypot(l.x - r.x, l.y - r.y) < 0.75 * (l.size + r.size);
     if (!any || !wrong) return;
     // Every visible hand has contradicted its side for a while: exchange the sides.
     [out.left, out.right] = [out.right, out.left];

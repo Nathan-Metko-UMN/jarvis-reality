@@ -135,6 +135,9 @@ export interface Tracker {
   onStatus(cb: (s: TrackerStatus) => void): () => void;
 }
 
+/** loading: models are still being prepared. resultFps: hand results per second. cameraFps: pictures the camera really delivers. */
+export interface TrackingLoad { loading: boolean; resultFps: number; cameraFps: number; latencyMs: number }
+
 /** Physical screen size in world units (10 cm). */
 export interface ScreenInfo { width: number; height: number; pxWidth: number; pxHeight: number }
 
@@ -152,7 +155,12 @@ export interface Settings {
   reach: number;
   /** 0..1 */
   bloom: number;
-  quality: 'low' | 'medium' | 'high';
+  /** 'auto' picks by graphics chip and keeps adapting so that hand tracking always gets enough of it. */
+  quality: 'auto' | 'low' | 'medium' | 'high';
+  /** The camera (or its driver) already delivers a mirrored picture: everything sideways would be the wrong way round. */
+  cameraMirrored: boolean;
+  /** Reverse the head-tracked 3D effect sideways and vertically. Set by the 3D calibration when the user says so. */
+  headFlip: boolean;
   showCamera: boolean;
   masterVolume: number;
   bpm: number;
@@ -223,12 +231,15 @@ export interface World {
   update(ctx: FrameContext): void;
   resize(pxWidth: number, pxHeight: number, screen: ScreenInfo): void;
   applySettings(s: Readonly<Settings>): void;
+  /** Told every frame how hand tracking is doing, so rendering can make room for it on a weak GPU. Null: no camera tracking. */
+  setLoad(load: Readonly<TrackingLoad> | null): void;
   dispose(): void;
 }
 
 // ───────────────────────────── workspace ─────────────────────────────
 
-export interface WorkspaceItemInfo { id: string; name: string; triangles: number; selected: boolean }
+/** explode: 0..1, how far the model is taken apart right now */
+export interface WorkspaceItemInfo { id: string; name: string; triangles: number; selected: boolean; explode: number }
 
 export interface Workspace extends Mode {
   readonly name: 'workspace';
@@ -369,6 +380,8 @@ export interface VoiceInput {
   readonly level: number;
   /** detected midi note (fractional), or 0 when unvoiced */
   readonly pitch: number;
+  /** true for a few seconds after the speakers fed back into the microphone */
+  readonly feedback: boolean;
 }
 
 export type LoopState = 'empty' | 'armed' | 'recording' | 'playing' | 'overdub' | 'muted';
@@ -474,4 +487,22 @@ export interface MusicMode extends Mode {
   clearStrings(): void;
   readonly tunings: readonly string[];
   loadTuning(i: number): void;
+  /** Voice only: try the microphone again after it was missing, blocked or failed. Does nothing in other instruments. */
+  retryMicrophone(): void;
+}
+
+// ───────────────────────────── test log ─────────────────────────────
+
+/** Records what happened for a log file the user can send to the developer. Hand, face and arm POINTS only:
+ *  never pictures, never sound. Nothing is ever uploaded. */
+export interface DiagLog {
+  /** Something worth a line, e.g. event('grab', { hand: 'right', kind: 'pinch' }). Cheap; safe to call from anywhere. */
+  event(name: string, data?: Record<string, string | number | boolean>): void;
+  /** Guided gesture check: from now on the user is trying to do `id`. Ends the previous task. */
+  beginTask(id: string, prompt: string): void;
+  endTask(result: 'done' | 'missed' | 'skipped'): void;
+  /** Writes the file. Resolves to where it was saved, or rejects with a readable message. */
+  save(): Promise<string>;
+  /** Set when the app did not close as it should last time: saves the short log that session left behind (no points in it). */
+  saveLast?: (() => Promise<string>) | null;
 }

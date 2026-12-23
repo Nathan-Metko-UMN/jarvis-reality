@@ -2,16 +2,19 @@
 import { DEFAULT_SETTINGS } from '../core/settings';
 import type { ScreenInfo, Settings, Side, TrackingFrame, ViewName } from '../core/types';
 import { ArmChannel, type WristHint } from './armTracker';
-import { GRACE_MS, HandChannel, toAimAndLocal } from './handChannel';
+import { GRACE_MS, HandChannel, toAimAndLocal, type HandSample } from './handChannel';
 import { HandMapper, handDistance } from './handMapping';
 import { HeadChannel } from './headTracker';
 import { HandAssigner, type Detection } from './identity';
 import { PALM_POINTS } from './handGeometry';
+import { unmirrorFace, unmirrorHand, unmirrorPose } from './mirror';
 import type { RawFace, RawHand, RawPose } from './protocol';
 
 const SIDES: readonly Side[] = ['left', 'right'];
 /** Metres from the camera. Hands further away belong to somebody in the background. */
 const MAX_DISTANCE = 1.2;
+/** How long a hand may go missing while it holds something or is close to the other one, and while both are true. */
+const HOLD_MS = 420, HIDDEN_MS = 2500;
 
 export class TrackingCore {
   readonly hands: Record<Side, HandChannel>;
@@ -26,11 +29,16 @@ export class TrackingCore {
   private readonly wrists: Record<Side, WristHint> = { left: { x: 0, y: 0, distance: 0, t: -1e9 }, right: { x: 0, y: 0, distance: 0, t: -1e9 } };
   private readonly aim = new Float64Array(3);
   private readonly local = new Float64Array(63);
+  private readonly simulated: HandSample = { aim: this.aim, local: this.local, shape: this.local, place(x, y, z, out, at) { out[at] = x; out[at + 1] = y; out[at + 2] = z; } };
+  /** When the hands were last seen over each other: the one behind is not reported until they part. */
+  private overlap = -1e9;
   private lastHandsAt = -1;
   private handInterval = 33;
   private headDistance = 0.6;
   /** Hands of somebody in the background are taking up the two places the model has. */
   strangers = false;
+  /** The hand model is being exchanged: until then a missing result says nothing about the hands. */
+  patientUntil = -1;
 
   constructor(direct: boolean) {
     this.hands = { left: new HandChannel('left', { direct }), right: new HandChannel('right', { direct }) };
@@ -49,7 +57,7 @@ export class TrackingCore {
     this.settings = s;
     this.screen = screen;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
-    this.head.configure(s.smoothing);
+    this.head.configure(s.smoothing, s.headFlip);
   }
 
   get view() { return this.viewName; }
@@ -61,6 +69,7 @@ export class TrackingCore {
 
   /** t: capture time, now: arrival time, both performance.now() ms */
   pushHands(all: readonly RawHand[], width: number, height: number, t: number, now: number) {
+    if (this.settings.cameraMirrored) all = all.map(unmirrorHand);
     if (this.lastHandsAt >= 0) this.handInterval += (Math.min(500, now - this.lastHandsAt) - this.handInterval) * 0.15;
     this.lastHandsAt = now;
     this.frame.timestamp = t;
@@ -76,16 +85,18 @@ export class TrackingCore {
       let x = 0, y = 0, size = 0;
       for (const i of PALM_POINTS) { x += h.image[i * 3] / 5; y += (h.image[i * 3 + 1] * ratio) / 5; }
       for (let i = 0; i < 21; i++) size = Math.max(size, Math.hypot(h.image[i * 3] - x, h.image[i * 3 + 1] * ratio - y));
-      return { x, y, size: size * 2, label: h.label, score: h.score };
+      const w = h.world, far = (a: number, b: number) => Math.hypot(w[a * 3] - w[b * 3], w[a * 3 + 1] - w[b * 3 + 1], w[a * 3 + 2] - w[b * 3 + 2]);
+      return { x, y, size: size * 2, label: h.label, score: h.score, gap: far(4, 8) / (far(0, 9) || 1) };
     });
     const chosen = this.assigner.assign(detections, t);
     const l = detections[chosen.left], r = detections[chosen.right];
-    const touching = !!l && !!r && Math.hypot(l.x - r.x, l.y - r.y) < 0.4 * (l.size + r.size);
+    const apart = l && r ? Math.hypot(l.x - r.x, l.y - r.y) / (l.size + r.size) : 9, touching = apart < 0.4;
+    if (apart < 0.6) this.overlap = now;
     for (const side of SIDES) {
       const h = raw[chosen[side]];
       if (!h) continue;
-      this.mapper.map(h, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view);
-      this.hands[side].push(this.mapper.aim, this.mapper.local, this.mapper.shape, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.25 : 0.03);
+      this.mapper.map(h, side, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view);
+      this.hands[side].push(this.mapper, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.12 : 0.03);
       const w = this.wrists[side];
       w.x = h.image[0]; w.y = h.image[1]; w.distance = this.mapper.distance; w.t = t;
     }
@@ -93,9 +104,10 @@ export class TrackingCore {
   /** Simulator entry: 21 world points of a hand whose side is known. */
   pushWorldHand(side: Side, world: ArrayLike<number>, now: number) {
     toAimAndLocal(world, this.aim, this.local);
-    this.hands[side].push(this.aim, this.local, this.local, 'room', 1, now, now);
+    this.hands[side].push(this.simulated, 'room', 1, now, now);
   }
   pushFace(f: RawFace | null, width: number, height: number, t: number) {
+    if (f && this.settings.cameraMirrored) f = unmirrorFace(f);
     this.head.pushFace(f, width, height, this.settings.cameraFov, this.screen, t);
     if (f) {
       const eye = this.head.measuredDistance;
@@ -103,6 +115,7 @@ export class TrackingCore {
     }
   }
   pushPose(p: RawPose | null, width: number, height: number, t: number) {
+    if (p && this.settings.cameraMirrored) p = unmirrorPose(p);
     for (const s of SIDES) {
       const w = this.wrists[s];
       this.arms[s].pushPose(p, width, height, t - w.t < 150 ? w : null, this.headDistance);
@@ -110,11 +123,13 @@ export class TrackingCore {
   }
 
   update(dt: number, now: number) {
-    this.head.update(dt);
+    this.head.update(dt, now);
     // On a slow machine results are sparse; do not mistake the gap between them for a lost hand.
-    const grace = Math.max(GRACE_MS, this.handInterval * 2.5);
+    const grace = now < this.patientUntil ? 1500 : Math.max(GRACE_MS, this.handInterval * 2.5);
     for (const s of SIDES) {
-      this.hands[s].update(dt, now, grace, this.screen, this.head.state.eye, this.viewName === 'ar' ? 0 : this.settings.parallax);
+      // The model loses hands in fast moves and behind the other hand. What they hold must not fall because of that.
+      const near = now - this.overlap < HIDDEN_MS, wait = Math.max(grace, this.hands[s].holding ? (near ? HIDDEN_MS : HOLD_MS) : near ? HOLD_MS : 0);
+      this.hands[s].update(dt, now, wait, this.screen, this.head.state.eye, this.viewName === 'ar' ? 0 : this.settings.parallax);
       this.arms[s].update(dt);
     }
   }
@@ -124,7 +139,7 @@ export class TrackingCore {
     for (const s of SIDES) { this.hands[s].drop(); this.arms[s].reset(); this.wrists[s].t = -1e9; }
     this.head.reset();
     this.assigner.reset();
-    this.lastHandsAt = -1;
+    this.lastHandsAt = -1; this.overlap = -1e9;
     this.strangers = false;
     this.handInterval = 33;
   }
@@ -146,10 +161,8 @@ function inside(a: RawHand, b: RawHand): boolean {
   return n >= 18;
 }
 
-/** Palm in the outer sixth of the picture, or a fingertip outside it. */
+/** Thumb, index or middle finger leave the picture. */
 function atBorder(h: RawHand): boolean {
-  const u = (h.image[0] + h.image[9 * 3]) / 2;
-  if (u < 0.17 || u > 0.83) return true;
   for (const i of [4, 8, 12]) if (h.image[i * 3] < 0.01 || h.image[i * 3] > 0.99 || h.image[i * 3 + 1] < 0.01 || h.image[i * 3 + 1] > 0.99) return true;
   return false;
 }

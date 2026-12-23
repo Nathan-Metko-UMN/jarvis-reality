@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { synthesizeHand, type HandPose } from '../src/tracking/handModel';
+import { packRaw } from '../src/tracking/replay';
+import type { FromWorker } from '../src/tracking/protocol';
 import type { Side } from '../src/core/types';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -108,10 +110,92 @@ function drill(side: Side, t: number) {
   if (t >= 15 && t < 17) { roll += 1.2 * Math.sin((t - 15) * Math.PI); yaw += 0.5 * Math.sin((t - 15) * 2 * Math.PI); }
   return { u, v, dist, tap, pinch, pose: { curl, pinch, spread: 0.4, roll, yaw, pitch: -0.15 } as unknown as HandPose };
 }
-function draw(frame: number, script = 1) {
-  const t = (frame / 30) % LENGTH, w = (2 * Math.PI) / LENGTH;
-  // Head sways: photo moved and scaled around the face.
-  const hx = 0.5 + 0.06 * Math.sin(w * 2 * t), z = 1 + 0.08 * Math.sin(w * t);
+
+/** What one hand does at time t in the measuring scripts below. pinch: 0..1 how far closed. */
+interface Act { u: number; v: number; dist: number; roll: number; yaw: number; pitch: number; curl: Curl; finger: 0 | 1 | 2 | 3 | 4; pinch: number; what: string }
+const rest = (side: Side): Act => ({ u: side === 'right' ? 0.3 : 0.7, v: 0.55, dist: 0.46, roll: 0, yaw: 0, pitch: -0.1, curl: [0.12, 0.1, 0.1, 0.12, 0.15], finger: 0, pinch: 0, what: 'open' });
+const ease = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * c * (10 - 15 * c + 6 * c * c); };
+/** Script 'axes': one movement at a time, 3 s each: right, up, toward the camera, roll, yaw, pitch. Signs are the USER'S
+ *  own, in the world of the room view: +x right, +y up, +z away from the screen, turns right-handed about them. */
+const AXES = ['x', 'y', 'z', 'roll', 'yaw', 'pitch'] as const;
+function axes(side: Side, t: number): Act {
+  const a = rest(side), k = Math.max(0, Math.min(AXES.length - 1, Math.floor(t / 3))), s = Math.sin(((t - k * 3) / 3) * 2 * Math.PI);
+  a.what = AXES[k];
+  if (k === 0) a.u -= 0.1 * s; else if (k === 1) a.v -= 0.16 * s; else if (k === 2) a.dist += 0.12 * s;
+  else a[AXES[k] as 'roll' | 'yaw' | 'pitch'] += 0.7 * s;
+  return a;
+}
+/** Script 'pinch': the things people do with a pinch, `[what, seconds]`, at several closing speeds. */
+const PINCHES: [string, number][] = [
+  ['tap 0.25', 1.2], ['tap 0.15', 1.2], ['tap 0.4', 1.4], ['hold', 2], ['drag', 2.4], ['fast drag', 2.4], ['turn', 3], ['away', 2.4],
+  ['curled', 2], ['middle', 1.8], ['fist', 2], ['grab fist', 2], ['swing', 2], ['half', 2], ['slow', 2.6], ['point', 1.8], ['depth', 2.4],
+];
+export const PINCH_LENGTH = PINCHES.reduce((n, p) => n + p[1], 0);
+function pinches(side: Side, t: number): Act {
+  const a = rest(side), m = side === 'right' ? 1 : -1;
+  let k = 0, s = t;
+  while (k < PINCHES.length - 1 && s >= PINCHES[k][1]) s -= PINCHES[k++][1];
+  const [what, len] = PINCHES[k];
+  a.what = what; a.yaw = m * 0.25; a.roll = m * 0.08; a.finger = 1;
+  /** closed between two times, each edge taking `edge` seconds */
+  const held = (from: number, to: number, edge = 0.12) => Math.min(ease((s - from) / edge), 1 - ease((s - to) / edge));
+  const swing = Math.sin(Math.max(0, Math.min(1, (s - 0.5) / (len - 1))) * 2 * Math.PI);
+  if (what.startsWith('tap')) a.pinch = held(0.4, 0.4 + +what.slice(4), 0.1);
+  else if (what === 'hold') a.pinch = held(0.4, 1.5);
+  else if (what === 'drag') { a.pinch = held(0.3, 2); a.u -= m * 0.08 * swing; a.v -= 0.1 * swing; }
+  else if (what === 'fast drag') { a.pinch = held(0.3, 2); a.u = 0.5 - m * 0.2 - 0.14 * Math.sin(Math.max(0, Math.min(1, (s - 0.5) / 1.4)) * 6 * Math.PI); }
+  else if (what === 'turn') { a.pinch = held(0.3, 2.6); a.yaw += m * 1.1 * Math.max(0, swing) - m * 0.7 * Math.max(0, -swing); }
+  else if (what === 'away') { a.pinch = held(0.3, 1.9); a.pitch -= 1.1 * Math.sin(Math.max(0, Math.min(1, (s - 0.5) / 1.3)) * Math.PI); }
+  else if (what === 'curled') { a.pinch = held(0.4, 1.5); a.curl = [0.2, 0.15, 0.75, 0.8, 0.85]; }
+  else if (what === 'middle') { a.pinch = held(0.4, 1.2); a.finger = 2; }
+  else if (what === 'fist') { a.finger = 0; const c = held(0.4, 1.5, 0.2); a.curl = a.curl.map((v) => mix(v, 1, c)) as Curl; }
+  else if (what === 'grab fist') { a.finger = 0; const c = held(0.4, 1.5, 0.35); a.curl = [mix(0.2, 0.6, c), mix(0.15, 0.9, c), mix(0.15, 0.95, c), mix(0.15, 1, c), mix(0.15, 1, c)]; }
+  else if (what === 'swing') { a.finger = 0; a.u += m * 0.1 * Math.sin(s * 3 * Math.PI); a.v -= 0.06 * Math.sin(s * 5 * Math.PI); a.curl = [0.25, 0.35, 0.35, 0.4, 0.4]; }
+  else if (what === 'half') a.pinch = 0.55 * held(0.4, 1.5, 0.2);
+  else if (what === 'slow') a.pinch = held(0.3, 1.5, 0.8);
+  else if (what === 'point') { a.finger = 0; a.curl = [1, 0.05, 1, 1, 1]; }
+  else if (what === 'depth') { a.pinch = held(0.3, 2); a.dist += 0.1 * swing; }
+  return a;
+}
+/** Script 'reach': aimed movements of 0.3 to 0.6 s with rests, for lag, overshoot and jitter. */
+const REACH: [number, number, number][] = [[0.3, 0.55, 0.45], [0.42, 0.45, 0.4], [0.24, 0.62, 0.5], [0.4, 0.62, 0.36], [0.28, 0.42, 0.46], [0.36, 0.55, 0.46], [0.3, 0.55, 0.45]];
+export const REACH_LENGTH = REACH.length * 1.3;
+function reach(side: Side, t: number): Act {
+  const a = rest(side), k = Math.max(0, Math.min(REACH.length - 1, Math.floor(t / 1.3))), p = REACH[Math.max(0, k - 1)], q = REACH[k], e = ease((t - k * 1.3) / (0.3 + 0.06 * (k % 5)));
+  a.u = mix(p[0], q[0], e); if (side === 'left') a.u = 1 - a.u;
+  a.v = mix(p[1], q[1], e); a.dist = mix(p[2], q[2], e); a.what = 'reach';
+  return a;
+}
+const SCRIPTS = { axes, pinch: pinches, reach }, LENGTHS = { axes: AXES.length * 3, pinch: PINCH_LENGTH, reach: REACH_LENGTH };
+type ScriptName = keyof typeof SCRIPTS;
+
+function background(t: number) {
+  const w = (2 * Math.PI) / LENGTH, hx = 0.5 + 0.06 * Math.sin(w * 2 * t), z = 1 + 0.08 * Math.sin(w * t);
+  paintPortrait(hx, z);
+}
+const clearHands = () => { scene.remove(group); group.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); group = new THREE.Group(); scene.add(group); };
+const sharp = new OffscreenCanvas(W, H), ink = sharp.getContext('2d')!;
+/** Grain of a webcam in a room: +-6 of 255, a different part of it for every picture. */
+const grain = new OffscreenCanvas(W + 256, H + 256);
+{ const q = grain.getContext('2d')!, d = q.createImageData(grain.width, grain.height); for (let i = 0, r = 1; i < d.data.length; i += 4) { r = (r * 1664525 + 1013904223) >>> 0; d.data[i] = d.data[i + 1] = d.data[i + 2] = r & 0x10000 ? 255 : 0; d.data[i + 3] = (r >>> 17) % 12; } q.putImageData(d, 0, 0); }
+/** One picture of a measuring script as a webcam would take it: blurred over the exposure time, with sensor noise. */
+function shoot(script: ScriptName, sides: Side[], t: number, exposure = 0.016) {
+  const steps = exposure > 0 ? 5 : 1, r = Math.round(t * 1000);
+  clearHands(); background(t);
+  ink.drawImage(canvas, 0, 0);
+  for (let i = 0; i < steps; i++) {
+    clearHands();
+    for (const side of sides) { const a = SCRIPTS[script](side, t + (steps > 1 ? (i / (steps - 1) - 0.5) * exposure : 0)); addHand(side, { curl: a.curl, pinch: a.finger, spread: 0.4, roll: a.roll, yaw: a.yaw, pitch: a.pitch } as unknown as HandPose, a.dist, a.u, a.v, a.pinch); }
+    renderer.render(scene, camera);
+    // Running mean of the pictures so far.
+    blend.globalCompositeOperation = 'source-over'; blend.drawImage(sharp, 0, 0); blend.drawImage(renderer.domElement, 0, 0);
+    g.globalAlpha = 1 / (i + 1); g.drawImage(mixed, 0, 0); g.globalAlpha = 1;
+  }
+  g.drawImage(grain, -((r * 37) % 256), -((r * 91) % 256));
+  return Object.fromEntries(sides.map((s) => [s, SCRIPTS[script](s, t)]));
+}
+const mixed = new OffscreenCanvas(W, H), blend = mixed.getContext('2d')!;
+function paintPortrait(hx: number, z: number) {
   g.fillStyle = '#4b4f55'; g.fillRect(0, 0, W, H);
   if (portrait.width) {
     const s = 1.02 * z; g.imageSmoothingQuality = 'high';
@@ -119,6 +203,38 @@ function draw(frame: number, script = 1) {
     // The sample portrait has folded hands, which the tracker would rightly find: cover them with jacket.
     g.fillStyle = '#141a2a'; g.fillRect(hx * W - 270 * s, 250 + 435 * s, 480 * s, 230 * s);
   }
+}
+
+/**
+ * Runs a measuring script through the REAL models at `fps` pictures per second and returns what a tracker would have
+ * received (records in the format of src/tracking/replay.ts) next to the truth. latency: ms from picture to result.
+ */
+async function record(script: ScriptName, { fps = 30, latency = 45, sides = ['right'] as Side[], exposure = 0.016, delegate = 'GPU' as 'GPU' | 'CPU', face = false } = {}) {
+  const worker = new Worker(new URL('../src/tracking/vision.worker.ts', import.meta.url), { type: 'module' });
+  let on: (m: FromWorker) => void = () => {};
+  worker.onmessage = (e) => on(e.data);
+  await new Promise<void>((res, rej) => {
+    on = (m) => { if (m.type === 'ready') res(); if (m.type === 'error') rej(new Error(m.message)); };
+    worker.postMessage({ type: 'init', wasmBase: location.origin + '/vendor/mediapipe', modelBase: location.origin + '/models', delegate, models: face ? ['hands', 'face'] : ['hands'] });
+  });
+  const records: object[] = [], truth: object[] = [], n = Math.floor(LENGTHS[script] * fps);
+  for (let i = 0; i < n; i++) {
+    const t = i / fps, ts = 1000 + t * 1000, acts = shoot(script, sides, t, exposure), frame = new VideoFrame(canvas, { timestamp: ts * 1000 });
+    await new Promise<void>((res) => {
+      on = (m) => { if (m.type === 'idle') res(); else if (m.type === 'hands' || m.type === 'face') records.push(packRaw({ ...m, ms: 0 }, ts + latency)); };
+      worker.postMessage({ type: 'frame', frame, ts, run: face ? ['hands', 'face'] : ['hands'] }, [frame]);
+    });
+    truth.push({ t: ts, ...acts });
+  }
+  worker.terminate();
+  return { script, fps, records, truth };
+}
+
+function draw(frame: number, script = 1) {
+  const t = (frame / 30) % LENGTH, w = (2 * Math.PI) / LENGTH;
+  // Head sways: photo moved and scaled around the face.
+  const hx = 0.5 + 0.06 * Math.sin(w * 2 * t), z = 1 + 0.08 * Math.sin(w * t);
+  paintPortrait(hx, z);
   scene.remove(group); group.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); group = new THREE.Group(); scene.add(group);
   const truth: any = { t, headX: hx, hands: {} };
   if (script === 2) for (const side of ['right', 'left'] as const) {
@@ -149,4 +265,6 @@ function selftest(): string {
   q.imageSmoothingQuality = 'high'; q.drawImage(renderer.domElement, 280, 0, 720, 720, 0, 0, 256, 256);
   return c.toDataURL('image/jpeg', 0.85);
 }
-Object.assign(window, { selftest, draw, frames: LENGTH * 30, ready: true });
+/** The exact pose at any time of a script, for checking a replay against. */
+const truthAt = (script: ScriptName, side: Side, t: number) => SCRIPTS[script](side, t);
+Object.assign(window, { selftest, draw, record, shoot, truthAt, frames: LENGTH * 30, ready: true });

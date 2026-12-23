@@ -155,6 +155,7 @@ export const lineMaterial = (u: ModelUniforms, gain: number) =>
  */
 export function depthMaterial(u: ModelUniforms): MeshBasicMaterial {
   const m = patchMaterial(new MeshBasicMaterial({ color: 0x010a12, transparent: true, opacity: 0.6, depthWrite: true, side: DoubleSide, fog: false, toneMapped: false }), u);
+  m.forceSinglePass = true; // back and front faces in two draws would only transform every vertex twice: the depth decides
   m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
   return m;
 }

@@ -16,14 +16,14 @@ export class HarmonicsInstrument implements Instrument {
   private readonly partials = new Float32Array(N); private readonly shown = new Float32Array(N);
   private readonly p = { root: 110, partials: this.partials, stretch: 1, level: 0, shimmer: 0, pan: 0 };
   private series = 1; private alpha = 0;
-  private readonly note = new Label(noteName); private readonly spread = new Label(v => (v === 100 ? 'natural overtones' : `overtones ×${(v / 100).toFixed(2)}`));
+  private readonly note = new Label(noteName); private readonly spread = new Label(v => (v === 100 ? 'Natural overtones' : `Overtones ×${(v / 100).toFixed(2)}`));
   private readonly numbers = Array.from({ length: N }, (_, i) => String(i + 1)); private readonly mix: [number, number, number] = [0, 0, 0];
 
   /** the hands are often high here, but only at the very top of the picture together */
   readonly armsFree = true;
   enter(): void { this.shown.fill(0); }
   release(audio: AudioEngine): void { this.playing = false; this.partials.fill(0); this.p.level = 0; audio.harmonics(null); }
-  readout(): string { return this.playing ? `${this.note.text}  ·  ${this.spread.set(Math.round(this.series * 100))}` : ''; }
+  readout(): string { return this.playing ? this.spread.set(Math.round(this.series * 100)) : ''; }
 
   update(f: MusicFrame): void {
     const { hands: [L, R], dt } = f, p = this.p, set = f.ctx.settings;
@@ -47,7 +47,7 @@ export class HarmonicsInstrument implements Instrument {
       this.series += (target - this.series) * damp(26, dt);
       if (Math.abs(this.series - target) < 0.002) this.series = target;
       p.stretch = this.series; p.shimmer = deadzone(roll / n, 0.22, 0.95);
-      p.level = loud * (0.4 + 0.6 * pushAmount(z / n)); p.pan = clamp((pan / n) * 0.6, -1, 1);
+      p.level = loud * (0.4 + 0.6 * pushAmount(z / n, f.ctx.view)); p.pan = clamp((pan / n) * 0.6, -1, 1);
       this.playing = loud > 0.02;
       // Keep the pitch grounded when the pinky that owns the fundamental is curled.
       const own = this.partials[0]; this.partials[0] = Math.max(own, 0.22 * loud);

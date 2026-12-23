@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Quaternion, Vector3 } from 'three';
 import { coverSize, effectiveEye, HAND_Z_NEUTRAL, imageToScreen, NEUTRAL_EYE, projectToScreen, unprojectNeutral } from '../src/core/projection';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { GestureName, ScreenInfo, Side, TrackingFrame } from '../src/core/types';
 import { createSimTracker, type HandPose } from '../src/tracking';
+import type { SimTracker } from '../src/tracking/simTracker';
 import { TrackingCore } from '../src/tracking/core';
 import { Glide, OneEuro, OutlierGate } from '../src/tracking/filters';
 import { createFeatures, dist, measure } from '../src/tracking/handGeometry';
@@ -10,6 +12,7 @@ import { eulerQuat, synthesizeHand } from '../src/tracking/handModel';
 import { HandAssigner, type Detection } from '../src/tracking/identity';
 import type { RawFace, RawHand, RawPose } from '../src/tracking/protocol';
 import { FACE_POINTS } from '../src/tracking/protocol';
+import { packRaw, replay, unpackRaw } from '../src/tracking/replay';
 import fixtures from './tracking-fixtures.json';
 
 const screen: ScreenInfo = { width: 3.32, height: 1.87, pxWidth: 1920, pxHeight: 1080 };
@@ -164,8 +167,12 @@ describe('edges', () => {
     expect([appeared, vanished, released]).toEqual([1, 0, 0]);
     s.t.setHand('left', null); n = 0; s.step(30, watch);
     expect([appeared, vanished, released]).toEqual([1, 1, 1]);
-    expect(goneAt * DT).toBeGreaterThan(0.14); expect(goneAt * DT).toBeLessThan(0.26);
+    // Something may hang on a pinching hand, so it is missed later than an empty one.
+    expect(goneAt * DT).toBeGreaterThan(0.38); expect(goneAt * DT).toBeLessThan(0.48);
     expect(s.hand('left').present).toBe(false);
+    s.t.setHand('right', { palm }); s.step(5); s.t.setHand('right', null); n = 0;
+    s.step(30, (f) => { n++; if (f.hands.right.vanished) goneAt = n; });
+    expect(goneAt * DT).toBeGreaterThan(0.14); expect(goneAt * DT).toBeLessThan(0.26);
     s.t.setHand('left', { palm }); s.step(3, watch); expect(appeared).toBe(2);
   });
   it('a dropout shorter than the grace keeps the hand and its pinch', () => {
@@ -239,26 +246,28 @@ describe('filters', () => {
     for (let i = 0; i < 20; i++) { v = Math.min(60, v + 12); x += v * 0.033; if (g.accept([x], 0.033)) ok++; }
     expect(ok).toBe(20);
   });
-  it('Glide is smooth between 30 fps samples, nearly lag-free, and does not overshoot a stop', () => {
-    const g = new Glide(1), speed = 6, T = 1 / 30, dt = 1 / 120; let prev = 0, maxStep = 0, minStep = 9, peak = 0;
-    const pos = (t: number) => Math.min(t, 0.5) * speed;
-    g.push([0], T);
-    for (let i = 0; i < 120; i++) {
-      const t = i * dt; if (i % 4 === 0) g.push([pos(t)], T);
-      const x = g.step(dt)[0];
-      if (t > 0.2 && t < 0.45) { maxStep = Math.max(maxStep, x - prev); minStep = Math.min(minStep, x - prev); expect(Math.abs(x - pos(t))).toBeLessThan(0.08); }
-      peak = Math.max(peak, x); prev = x;
+  it('Glide keeps moving between samples at any rate, follows closely and barely swings past a stop', () => {
+    for (const every of [4, 8, 12]) {
+      // A reaching arm: speeds up, slows down, stands.
+      const g = new Glide(1), dt = 1 / 120, T = every * dt, D = 0.6; let prev = 0, peak = 0, still = 0, late = 0;
+      const pos = (t: number) => { const u = Math.min(1, t / D); return 3 * u ** 3 * (10 - 15 * u + 6 * u * u); };
+      g.push([0], T);
+      for (let i = 0; i < 150; i++) {
+        const t = i * dt; if (i % every === 0) g.push([pos(t)], T);
+        const x = g.step(dt)[0];
+        if (t > 0.15 && t < 0.45) { if (x - prev < 0.004) still++; late = Math.max(late, pos(t) - x); }
+        peak = Math.max(peak, x); prev = x;
+      }
+      expect(still, `standing at ${every}`).toBeLessThan(every > 8 ? 4 : 2);
+      expect(late / 9.4, `seconds behind at ${every}`).toBeLessThan(0.8 * T); // 9.4 units/s is the top speed
+      expect(peak - 3).toBeLessThan(0.06); expect(Math.abs(prev - 3)).toBeLessThan(0.004);
     }
-    expect(maxStep / minStep).toBeLessThan(1.15);
-    // One camera interval of prediction is unavoidable before the first standing sample arrives.
-    expect(peak - 3).toBeLessThan(speed * T * 1.05);
-    expect(Math.abs(prev - 3)).toBeLessThan(0.001);
   });
 });
 
 /** Projects a synthetic hand through a pinhole camera, exactly as the models would report it. */
-function camHand(side: Side, pose: HandPose, dist: number, at: { u: number; v: number }, label: Side = side, W = 1280, H = 720): RawHand {
-  const w = synthesizeHand(side, { ...pose, palm: { x: 0, y: 0, z: 0 } }, new Float64Array(63));
+function camHand(side: Side, pose: HandPose, dist: number, at: { u: number; v: number }, label: Side = side, W = 1280, H = 720, closed = 0): RawHand {
+  const w = synthesizeHand(side, { ...pose, palm: { x: 0, y: 0, z: 0 }, ...(closed ? { pinch: 1 as const } : {}) }, new Float64Array(63), closed || 1);
   const image = new Float32Array(63), world = new Float32Array(63), f = W / 2 / Math.tan((70 * Math.PI) / 360), k = 0.09 / 0.75;
   for (let i = 0; i < 21; i++) {
     const x = -w[i * 3] * k, y = -w[i * 3 + 1] * k, z = w[i * 3 + 2] * k;
@@ -393,6 +402,123 @@ describe('identity', () => {
   });
 });
 
+describe('which way is which', () => {
+  type Way = { palm?: number[]; roll?: number; yaw?: number; pitch?: number };
+  /** Moves from rest to `way` within a second, and says how palm and rotation changed. `way` is given as the user sees the
+   *  hand: +x right, +y up, +z toward themselves, angles right-handed about those axes. */
+  function move(view: 'room' | 'ar', way: Way, mirrored = false, side: Side = 'right') {
+    const c = new TrackingCore(false); c.view = view; c.configure({ ...DEFAULT_SETTINGS, cameraMirrored: mirrored }, screen);
+    const f = 640 / Math.tan((35 * Math.PI) / 180), rot = () => { const q = c.frame.hands[side].rotation; return new Quaternion(q.x, q.y, q.z, q.w); };
+    const hand = (k: number) => {
+      const [x, y, z] = (way.palm ?? [0, 0, 0]).map((v) => v * k), d = 0.475 + z;
+      const h = camHand(side, { yaw: (way.yaw ?? 0) * k, pitch: (way.pitch ?? 0) * k, roll: (way.roll ?? 0) * k } as HandPose, d, { u: (side === 'right' ? 0.4 : 0.6) - (x * f) / d / 1280, v: 0.5 - (y * f) / d / 720 });
+      return mirrored ? { ...h, label: (side === 'right' ? 'left' : 'right') as Side, image: h.image.map((v, i) => (i % 3 ? v : 1 - v)), world: h.world.map((v, i) => (i % 3 ? v : -v)) } : h;
+    };
+    feed(c, () => [hand(0)], 20); const p0 = { ...c.frame.hands[side].palm }, q0 = rot();
+    feed(c, (i) => [hand(Math.min(1, i / 25))], 50, 20 * 33);
+    const p = c.frame.hands[side].palm, d = rot().multiply(q0.invert()), a = new Vector3(d.x, d.y, d.z).multiplyScalar(d.w < 0 ? -2 : 2);
+    return { x: p.x - p0.x, y: p.y - p0.y, z: p.z - p0.z, a, c };
+  }
+  it('room: like reaching through the screen. AR: like a mirror. An already mirrored picture changes nothing', () => {
+    for (const side of SIDES) for (const mirrored of [false, true]) for (const view of ['room', 'ar'] as const) {
+      const m = view === 'ar' ? -1 : 1, tag = `${side} ${view} ${mirrored}`;
+      let r = move(view, { palm: [0.08, 0, 0] }, mirrored, side); expect(r.x, tag).toBeGreaterThan(0.4); expect(Math.abs(r.y)).toBeLessThan(0.1);
+      r = move(view, { palm: [0, 0.06, 0] }, mirrored, side); expect(r.y, tag).toBeGreaterThan(0.3); expect(Math.abs(r.x)).toBeLessThan(0.1);
+      r = move(view, { palm: [0, 0, 0.1] }, mirrored, side); expect(r.z * m, tag).toBeGreaterThan(0.8);
+      r = move(view, { roll: 0.5 }, mirrored, side); expect(r.a.z, tag).toBeGreaterThan(0.4); expect(Math.hypot(r.a.x, r.a.y)).toBeLessThan(0.12);
+      r = move(view, { yaw: 0.5 }, mirrored, side); expect(r.a.y * m, tag).toBeGreaterThan(0.4); expect(Math.hypot(r.a.x, r.a.z)).toBeLessThan(0.12);
+      r = move(view, { pitch: 0.5 }, mirrored, side); expect(r.a.x * m, tag).toBeGreaterThan(0.4); expect(Math.hypot(r.a.y, r.a.z)).toBeLessThan(0.12);
+    }
+  });
+  it('AR: the nearer finger is nearer to the viewer', () => {
+    // Fingers tipped toward the camera.
+    for (const [view, m] of [['room', 1], ['ar', -1]] as const) { const h = move(view, { pitch: -0.7 }).c.frame.hands.right; expect((h.points[12].z - h.points[0].z) * m).toBeLessThan(-0.4); }
+  });
+});
+
+describe('recordings', () => {
+  it('replayed raw output gives what the app saw, also after a trip through JSON', () => {
+    const lines: string[] = [], live = new TrackingCore(false), seen: number[] = [], again: number[] = [];
+    const records = Array.from({ length: 40 }, (_, i) => ({ now: i * 40 + 30, m: { type: 'hands' as const, ts: i * 40, ms: 12, width: 1280, height: 720, hands: [camHand('right', { pinch: i > 15 && i < 30 ? 1 : 0 } as HandPose, 0.475, { u: 0.4 + i * 0.003, v: 0.5 })] } }));
+    for (const r of records) lines.push(JSON.stringify(packRaw(r.m, r.now)));
+    const read = (c: TrackingCore, out: number[]) => () => { const h = c.frame.hands.right; out.push(h.pinchPoint.x, h.pinchPoint.y, h.palm.z, h.pinch[0].down ? 1 : 0); };
+    replay(live, records, read(live, seen));
+    const copy = new TrackingCore(false); replay(copy, lines.map((l) => unpackRaw(JSON.parse(l))), read(copy, again));
+    expect(seen.length).toBeGreaterThan(400); expect(seen.some((v, i) => i % 4 === 3 && v === 1)).toBe(true);
+    again.forEach((v, i) => { if (Math.abs(v - seen[i]) > 0.01) throw new Error(`${i}: ${v} ${seen[i]}`); });
+  });
+});
+
+describe('at the rate of a slow machine', () => {
+  /** One pinch, closing within `dur` ms at t=600 and opening at 1200; results every `gap` ms, 60 ms old. */
+  function pinch(gap: number, dur: number, seed: number, drag = 0) {
+    const c = new TrackingCore(false), n = rng(seed); let p: number[] = [], r: number[] = [], next = n() * gap, jump = 0, prev: { x: number; y: number } | null = null;
+    const closed = (t: number) => Math.min(1, Math.max(0, (t - 600) / dur)) - Math.min(1, Math.max(0, (t - 1200) / dur));
+    for (let t = 0; t < 2000; t += 1000 / 60) {
+      while (next <= t) {
+        const taken = next - 60, h = camHand('right', { palm: { x: 0, y: 0, z: 0 } } as HandPose, 0.475, { u: 0.4 - drag * Math.max(0, taken - 800) / 1000 * (taken < 1200 ? 1 : 0), v: 0.5 }, 'right', 1280, 720, closed(taken));
+        for (let i = 0; i < 63; i++) { h.image[i] += n() * 0.004; h.world[i] += n() * 0.004; }
+        c.pushHands([h], 1280, 720, taken, next); next += gap * (1 + n() * 0.3);
+      }
+      c.update(1 / 60, t); const h = c.frame.hands.right;
+      if (h.pinch[0].pressed) p.push(t); if (h.pinch[0].released) r.push(t);
+      if (h.pinch.slice(1).some((q) => q.down)) p.push(-1);
+      if (t > 500 && !drag) { if (!prev) { prev = { x: h.pinchPoint.x, y: h.pinchPoint.y }; } jump = Math.max(jump, Math.hypot(h.pinchPoint.x - prev.x, h.pinchPoint.y - prev.y)); }
+    }
+    return { p, r, jump };
+  }
+  it('a pinch presses once and lets go once, soon, and the point it aims with stays put', () => {
+    for (const gap of [33, 50, 80]) for (const dur of [90, 200]) for (let seed = 1; seed < 7; seed++) {
+      const { p, r, jump } = pinch(gap, dur, seed), tag = `${gap} ms, closing in ${dur} ms, ${seed}: ${p} / ${r}`;
+      expect(p.length, tag).toBe(1); expect(r.length, tag).toBe(1);
+      expect(p[0], tag).toBeGreaterThan(600); expect(p[0] - 600, tag).toBeLessThan(dur + 60 + 2 * gap + 40);
+      expect(r[0], tag).toBeGreaterThan(1200); expect(r[0] - 1200, tag).toBeLessThan(dur + 60 + 2 * gap + 70);
+      expect(jump, tag).toBeLessThan(0.12);
+    }
+  });
+  it('a fast drag does not let go', () => {
+    for (const gap of [33, 80]) for (let seed = 1; seed < 7; seed++) { const { p, r } = pinch(gap, 120, seed, 0.6); expect([p.length, r.length]).toEqual([1, 1]); expect(r[0]).toBeGreaterThan(1200); }
+  });
+});
+
+describe('mouse', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  function mouse() {
+    const win = new EventTarget(), el = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1536, height: 864 }) });
+    vi.stubGlobal('window', win);
+    const s = sim(), detach = (s.t as SimTracker).attachMouse(el as unknown as HTMLElement); let x = 700, y = 400;
+    const fire = (type: string, o: object = {}) => (type === 'pointerup' || type.startsWith('key') ? win : el).dispatchEvent(Object.assign(new Event(type), { clientX: x, clientY: y, button: 0, shiftKey: false, ctrlKey: false, altKey: false, ...o }));
+    const go = (nx: number, ny: number, o: object = {}) => { const x0 = x, y0 = y; for (let i = 1; i <= 10; i++) { x = x0 + ((nx - x0) * i) / 10; y = y0 + ((ny - y0) * i) / 10; fire('pointermove', o); s.step(1); } };
+    go(760, 420); s.step(10);
+    return { s, fire, go, detach, h: () => s.hand('right'), px: () => { const c = s.hand('right').cursor; return [c.x * 1536, c.y * 864]; } };
+  }
+  it('the hand stands still while either button closes and opens it, right under the mouse', () => {
+    for (const button of [0, 2]) {
+      const m = mouse(), p0 = { ...m.h().palm };
+      const still = (n: number) => m.s.step(n, () => { const p = m.h().palm; expect(Math.hypot(p.x - p0.x, p.y - p0.y, p.z - p0.z)).toBeLessThan(0.002); expect(Math.abs(m.px()[0] - 760)).toBeLessThan(6); expect(Math.abs(m.px()[1] - 420)).toBeLessThan(6); });
+      m.fire('pointerdown', { button }); still(30);
+      expect(button ? m.h().gesture : m.h().pinch[0].down).toBe(button ? 'fist' : true);
+      m.fire('pointerup', { button }); still(30); expect(m.h().pinch[0].down).toBe(false); m.detach();
+    }
+  });
+  it('Ctrl turns the held hand on the spot, and it catches up with the mouse once open', () => {
+    const m = mouse(); m.fire('pointerdown'); m.s.step(20);
+    const p0 = { ...m.h().palm }, q0 = { ...m.h().rotation }; m.go(960, 420, { ctrlKey: true }); m.s.step(5);
+    const p = m.h().palm, q = m.h().rotation; expect(Math.hypot(p.x - p0.x, p.y - p0.y, p.z - p0.z)).toBeLessThan(0.02);
+    const d = new Quaternion(q.x, q.y, q.z, q.w).multiply(new Quaternion(q0.x, q0.y, q0.z, q0.w).invert());
+    expect(2 * Math.asin(d.y * Math.sign(d.w))).toBeCloseTo(1.6, 0); expect(m.h().pinch[0].down).toBe(true);
+    m.go(1060, 420); m.s.step(5); expect(m.h().palm.x - p0.x).toBeGreaterThan(0.15); expect(m.h().palm.x - p0.x).toBeLessThan(0.4); expect(m.h().pinch[0].down).toBe(true); // goes on from where it is
+    m.fire('pointerup'); m.s.step(40); expect(Math.abs(m.px()[0] - 1060)).toBeLessThan(8); expect(Math.abs(m.h().rotation.y - q0.y)).toBeLessThan(0.02);
+  });
+  it('Shift takes hold with the left hand right beside the right one, anywhere', () => {
+    const m = mouse(); m.go(300, 300); m.fire('pointerdown'); m.s.step(20); m.fire('keydown', { key: 'Shift' }); let pressed = 0, present = false;
+    m.s.step(30, (f) => { if (f.hands.left.pinch[0].pressed) { pressed++; expect(present).toBe(true); } present = f.hands.left.present; });
+    expect(pressed).toBe(1); const l = m.s.hand('left').cursor.x * 1536; expect(l).toBeLessThan(230); expect(l).toBeGreaterThan(140);
+    m.go(400, 300, { shiftKey: true }); m.s.step(3); expect(m.s.hand('left').cursor.x * 1536).toBeLessThan(l - 80);
+    m.fire('keyup', { key: 'Shift' }); m.fire('pointerup'); m.s.step(40); expect(m.s.hand('left').present).toBe(false);
+  });
+});
+
 describe('head', () => {
   /** eye position relative to the camera in 10 cm units, raw camera axes: x right, y down */
   const face = (x: number, y: number, z: number, over: Partial<RawFace> = {}, focal = 640 / Math.tan((35 * Math.PI) / 180)): RawFace => {
@@ -407,6 +533,24 @@ describe('head', () => {
     const c = new TrackingCore(false); run(c, () => face(-1, 0.5, 6.5), 60);
     const e = c.frame.head.eye;
     expect(e.x).toBeCloseTo(1, 1); expect(e.y).toBeCloseTo(-0.5 + screen.height / 2, 1); expect(e.z).toBeCloseTo(6.5, 1);
+  });
+  it('moving the head shows what the near edge hid: right uncovers the right side of a near thing and the room behind the left edge', () => {
+    // Raw image left = the user's right.
+    const at = (x: number) => { const c = new TrackingCore(false); c.head.autoCenter = true; run(c, () => face(0, 0.4, 6), 60); run(c, () => face(-x, 0.4, 6), 60, 2000); return { ...c.frame.head.eye }; };
+    const mid = at(0), right = at(1); expect(right.x).toBeGreaterThan(0.9); expect(mid.x).toBeCloseTo(0, 1);
+    const near = { x: 0, y: 0, z: 0.5 }, far = { x: 0, y: 0, z: -4 }, on = (p: typeof near, e: typeof mid) => projectToScreen(p, e, screen).x;
+    // Seen from the right, the far thing slides right relative to the near one: it comes out on its right side...
+    expect(on(far, right) - on(near, right)).toBeGreaterThan(on(far, mid) - on(near, mid) + 0.1);
+    // ...and a point of the back wall left of the window's view comes into it at the left edge.
+    const wall = { x: -3, y: 0, z: -4 }; expect(on(wall, mid)).toBeLessThan(0); expect(on(wall, right)).toBeGreaterThan(0);
+  });
+  it('the first steady second in front of the camera becomes straight-on, without a jump, on whichever side it is', () => {
+    for (const x of [-1.5, 0, 1.5]) {
+      const c = new TrackingCore(false), n = rng(9); c.head.autoCenter = true; let worst = 0;
+      const steady = () => { const e = c.frame.head.eye; worst = Math.max(worst, Math.hypot(e.x, e.y, e.z - 6)); return face(x + n() * 0.02, 0.8, 7 + n() * 0.05); };
+      run(c, steady, 90); expect(worst).toBeLessThan(0.15);
+      run(c, () => face(x - 1, 0.8, 7), 60, 4000); expect(c.frame.head.eye.x).toBeCloseTo(1, 1);
+    }
   });
   it('recentres, holds, then eases back when the face is lost', () => {
     const c = new TrackingCore(false); run(c, () => face(-1, 0.5, 7), 60); c.head.recenter(); run(c, () => face(-1, 0.5, 7), 60, 2000);

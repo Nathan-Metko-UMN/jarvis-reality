@@ -1,7 +1,7 @@
 import type { Settings, SettingsStore, ScreenInfo } from './types';
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: '', screenInches: 15, cameraFov: 70, parallax: 1, smoothing: 0.45, reach: 1,
-  bloom: 0.35, quality: 'high', showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
+  bloom: 0.35, quality: 'auto', cameraMirrored: false, headFlip: false, showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
   scale: 'minorPentatonic', pitchSnap: 0.7, armFx: true, seenIntro: false,
   arMusic: true, arWorkspace: false, cameraDim: 0.45, effects: 0.35, micId: '',
 };
@@ -10,6 +10,8 @@ export function createSettings(storage: Pick<Storage, 'getItem' | 'setItem'> | n
   let value: Settings = { ...DEFAULT_SETTINGS };
   try {
     const saved = JSON.parse(storage?.getItem(KEY) ?? '{}');
+    // Files from the first two previews hold every default of their time; those are not the user's choices.
+    if (!('cameraMirrored' in saved)) { delete saved.quality; if (!('effects' in saved)) delete saved.bloom; }
     for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[])
       if (typeof saved[k] === typeof DEFAULT_SETTINGS[k]) (value as any)[k] = saved[k];
   } catch { /* corrupt settings: use defaults */ }

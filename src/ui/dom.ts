@@ -16,7 +16,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<s
 // Per-frame writers: they touch the DOM only when the value really changed.
 const texts = new WeakMap<Node, string>();
 export function setText(el: Node, v: string) {
-  if (texts.get(el) !== v) { texts.set(el, v); el.textContent = v; }
+  if (texts.get(el) === v) return;
+  texts.set(el, v);
+  // Changing the text node instead of replacing it spares the browser (and our own observer) work.
+  const t = el.firstChild;
+  if (t && t === el.lastChild && t.nodeType === 3) (t as Text).data = v; else el.textContent = v;
 }
 export function setClass(el: Element, name: string, on: boolean) {
   if (el.classList.contains(name) !== on) el.classList.toggle(name, on);

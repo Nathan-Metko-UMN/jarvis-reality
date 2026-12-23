@@ -1,10 +1,20 @@
-import type { AudioEngine, ModeName, MusicMode, Settings, SettingsStore, Tracker, Workspace } from '../core/types';
+import type { AudioEngine, DiagLog, ModeName, MusicMode, Settings, SettingsStore, Tracker, Workspace } from '../core/types';
+import type { HeadSense } from './headTrial';
 
 export interface UIDeps {
   root: HTMLElement; settings: SettingsStore; tracker: Tracker; audio: AudioEngine; workspace: Workspace; music: MusicMode;
   getMode(): ModeName; setMode(m: ModeName): void;
   startCamera(deviceId?: string): Promise<void>; startMouseMode(): void;
   toggleFullscreen(): void; quit?(): void; version: string;
+  /** The start screen covers everything again (camera lost): releases microphone and held notes, stops beat and loops, pauses the mode. */
+  suspend(): void;
+  /** Undoes suspend(). Does nothing when not suspended. */
+  resume(): void;
+  log: DiagLog;
+  /** Pictures of the 3D scene really drawn per second, if known; without it the UI counts animation frames. */
+  pictureFps?(): number;
+  /** The head as measured, for the 3D calibration. Without it the calibration has to make do with the shown eye position. */
+  head?(): Readonly<HeadSense>;
   /** Optional native file dialog. Chromium refuses to open <input type=file> without a real click or key press,
    *  so without this an air pinch on "Open" can only explain what to do. */
   pickFiles?(): Promise<File[] | null>;
@@ -27,7 +37,14 @@ export interface Shell {
    *  or pinch lands anywhere else. The panel gets an 'open' event. */
   togglePanel(panel: HTMLElement, opener: HTMLElement): void;
   closePanel(): void;
+  /** Screen size with a bank card. */
   calibrate(): void;
+  /** Fits the head-tracked 3D view to the user. */
+  calibrate3d(): void;
+  /** The guided gesture check. */
+  check(): void;
+  /** Writes the test log and tells the user where it is. Resolves to its path, or '' when that failed. */
+  saveLog(quiet?: boolean): Promise<string>;
   setMode(m: ModeName): void;
   /** Controls moved, appeared or vanished. */
   layoutChanged(): void;

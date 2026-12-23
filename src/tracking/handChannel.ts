@@ -4,13 +4,17 @@ import { effectiveEye, projectToScreen, unprojectNeutral, NEUTRAL_EYE } from '..
 import type { GestureName, HandState, PinchState, Quat, ScreenInfo, Side, Vec3, ViewName } from '../core/types';
 import { Glide, OneEuro, OutlierGate, tune } from './filters';
 import { createFeatures, measure, PALM_POINTS, type HandFeatures } from './handGeometry';
+import { meetingPoint, synthesizeHand } from './handModel';
 
-/** Thumb-to-fingertip distance / palm size. Touching tips measure 0.1 to 0.35, an open hand 0.75 and more. */
-const PINCH_ON = 0.34, PINCH_SURE = 0.22, PINCH_OFF = 0.5;
+/** Thumb-to-fingertip distance / palm size. Touching tips measure 0.1 to 0.4, a relaxed hand 0.5 and more. */
+const PINCH_ON = 0.38, PINCH_SURE = 0.29, PINCH_OFF = 0.46, PINCH_WIDE = 0.6;
+/** How fast "how open it was" is forgotten, per second. */
+const TOP_FALL = 0.4;
 /** Below this the fingertip is tucked into the palm: a fist, not a pinch. */
 const REACH_MIN = 0.55;
 export const GRACE_MS = 200;
-const VOTES = 5;
+/** Seconds of evidence that change the gesture, and the most that one sighting counts: two always have to agree. */
+const PROOF = 0.05, ONE_LOOK = 0.045;
 const AXES = ['x', 'y', 'z'] as const;
 const NAMES: readonly GestureName[] = ['none', 'open', 'fist', 'point', 'peace', 'three', 'four', 'thumbsUp', 'thumbsDown', 'rock', 'phone', 'pinch', 'gun'];
 
@@ -71,12 +75,18 @@ export class Recognizer {
    *  moment: at the border of the picture and while the hands overlap. */
   releaseAfter = 0.03;
   private readonly detectors = Array.from({ length: 5 }, (_, i) => new Tap(i ? 0.38 : 0.5));
-  private candidate = 0; private candidateFrames = 0; private rest = -1; private closing = 0; private fistFor = 0; private openFrames = 0; private openTime = 0;
-  private readonly votes = new Int8Array(VOTES); private voteAt = 0;
-  private readonly tally = new Int8Array(NAMES.length);
+  private candidate = 0; private rest = -1; private closing = 0; private fistFor = 0; private low = 0;
+  /** Seconds since the tips first read as closed / as open again, -1: they do not. */
+  private nearFor = -1; private signs = 0; private openFor = -1;
+  /** How far open each finger was lately. */
+  private readonly top = new Float64Array(4);
+  private readonly gap = new Float64Array(4);
+  /** speed of the palm, units/s, eased */
+  pace = 0;
+  private readonly proof = new Float64Array(NAMES.length);
   private readonly pending = new Float64Array(5);
   private pendingAge = 0;
-  private quiet = 0.25; private samples = 0;
+  private quiet = 0.25; private age = 0;
 
   /** cautious: input comes from the model, whose first guesses about a new hand are poor. */
   constructor(private readonly cautious = true) {}
@@ -84,36 +94,43 @@ export class Recognizer {
   reset() {
     this.extended.fill(true);
     this.rest = -1; this.closing = this.fistFor = 0;
-    this.quiet = 0.25; this.samples = 0;
+    this.quiet = 0.25; this.age = 0;
     this.pinched = 0; this.toggles.fill(0);
-    this.candidate = this.candidateFrames = this.openFrames = this.openTime = 0;
-    this.votes.fill(0);
+    this.candidate = 0; this.nearFor = this.openFor = -1;
+    this.top.fill(0); this.proof.fill(0);
     this.gesture = 'none';
     this.taps.fill(0); this.pending.fill(0);
     for (const d of this.detectors) d.reset();
   }
 
-  /** p: 63 world values (origin and scale free), dt: seconds since this hand's previous sample. */
-  step(p: ArrayLike<number>, side: Side, dt: number) {
+  /** p: 63 world values (origin and scale free), dt: seconds since this hand's previous sample, tips: thumb to fingertips
+   *  as seen in the picture, which sees sideways gaps better than the metric hand and gaps in depth not at all. */
+  step(p: ArrayLike<number>, side: Side, dt: number, tips?: ArrayLike<number>, pace = 0) {
+    this.pace = pace;
     const f = measure(p, side, this.f);
-    this.samples++;
+    if (tips) for (let i = 0; i < 4; i++) f.pinch[i] += (tips[i] - f.pinch[i]) * 0.65;
     for (let i = 0; i < 5; i++) {
       const on = i === 0 ? 0.22 : 0.3, off = i === 0 ? 0.36 : 0.45;
       if (f.curl[i] < on) this.extended[i] = true; else if (f.curl[i] > off) this.extended[i] = false;
     }
     this.stepPinch(dt);
     this.stepTaps(dt);
-    this.votes[this.voteAt] = NAMES.indexOf(this.classify());
-    this.voteAt = (this.voteAt + 1) % VOTES;
-    this.tally.fill(0);
-    for (const v of this.votes) if (++this.tally[v] >= 3) { this.gesture = NAMES[v]; break; }
+    this.vote(dt);
+  }
+
+  /** The new shape replaces the old one once it has more evidence. Old evidence fades within a few hundredths of a second. */
+  private vote(dt: number) {
+    const now = NAMES.indexOf(this.classify()), was = NAMES.indexOf(this.gesture), { proof } = this, fade = Math.exp(-dt / 0.06);
+    for (let i = 0; i < proof.length; i++) if (i !== now) proof[i] *= fade;
+    proof[now] = Math.min(0.08, proof[now] + Math.min(dt, ONE_LOOK));
+    if (this.pinched || (proof[now] > PROOF && proof[now] > proof[was])) this.gesture = NAMES[now];
   }
 
   private pinchable(i: number): boolean {
     const f = this.f;
     if (f.reach[i] < REACH_MIN || f.curl[i + 1] > 0.92) return false;
     // A straight finger seen beside the thumb is usually just foreshortened: it has to come closer to count.
-    if (f.reach[i] > 0.88 && f.pinch[i] > PINCH_SURE) return false;
+    if (f.reach[i] > 0.93 && f.pinch[i] > PINCH_SURE) return false;
     // Peace sign and pointing hold curled fingers down with the thumb.
     if (i > 0) {
       const others = i === 1 ? this.extended[1] && !this.extended[3] && !this.extended[4]
@@ -123,42 +140,63 @@ export class Recognizer {
     return true;
   }
 
+  /**
+   * Pinches, judged in seconds because results come 10 to 30 times a second. Touching tips read 0.1 to 0.4 apart depending
+   * on the hand, half closed ones 0.4 to 0.6: the distance alone cannot tell, so a pinch also needs the closing movement,
+   * and letting go is measured from how close the tips came.
+   */
   private stepPinch(dt: number) {
-    const d = this.f.pinch;
+    const c = this.f.curl, { top, gap: d } = this, bent = c[1] + c[2] + c[3] + c[4];
+    // Gone for a few pictures: whatever the fingers did meanwhile, nobody saw it.
+    if (dt > 0.2) this.age = 0;
+    this.age += dt;
+    // The pinching finger is bent more than its neighbours: that separates a touch from two tips that happen to line up.
+    for (let i = 0; i < 4; i++) d[i] = this.f.pinch[i] - 0.2 * clamp(c[i + 1] - (bent - c[i + 1]) / 3, -0.2, 0.35);
     let best = 0, bestD = Infinity;
+    const moving = clamp(this.pace - 0.7);
     for (let i = 0; i < 4; i++) {
+      top[i] = Math.max(d[i], this.age <= dt ? 0 : top[i] - (TOP_FALL + 4 * moving * Math.max(0, top[i] - d[i])) * dt);
       // Fingers next to the pinching one tag along; the index wins unless another is clearly closer.
       const v = d[i] + (i === 0 ? 0 : 0.03);
       if (v < bestD && this.pinchable(i)) { best = i + 1; bestD = v; }
     }
     // While the whole hand closes to a fist or opens from one, the thumb sweeps past the fingertips.
-    const c = this.f.curl, rest = (c[2] + c[3] + c[4]) / 3;
+    const rest = (c[2] + c[3] + c[4]) / 3;
     const rate = this.rest < 0 ? 0 : Math.min(6, Math.max(-6, (rest - this.rest) / dt));
-    this.closing += (rate - this.closing) * 0.5;
+    this.closing += (rate - this.closing) * (1 - Math.exp(-dt / 0.045));
     this.rest = rest;
-    this.fistFor = Math.min(c[1], c[2], c[3], c[4]) > 0.85 ? 0.12 : this.fistFor - dt;
-    const sweeping = rest > 0.35 && Math.abs(this.closing) > 1.1;
-    const near = best > 0 && d[best - 1] < PINCH_ON && (this.pinched > 0 || !(sweeping || this.fistFor > 0));
+    const fist = Math.min(c[1], c[2], c[3], c[4]) > 0.72;
+    this.fistFor = fist ? 0.12 : this.fistFor - dt;
+    const blocked = (rest > 0.35 && Math.abs(this.closing) > 1.1) || this.fistFor > 0;
 
     if (this.pinched) {
-      const i = this.pinched - 1;
-      const fist = this.f.reach[i] < REACH_MIN - 0.12 && this.f.openness < 0.2;
-      const open = d[i] > PINCH_OFF || fist, moved = near && best !== this.pinched && d[best - 1] < d[i] - 0.1;
-      this.openFrames = open || moved ? this.openFrames + 1 : 0;
-      this.openTime = open || moved ? this.openTime + dt : 0;
-      if (this.openFrames >= 2 && this.openTime >= this.releaseAfter) {
-        this.toggles[i]++; this.pinched = 0;
-        this.openFrames = this.candidateFrames = 0; this.openTime = 0;
+      const i = this.pinched - 1, v = d[i];
+      this.low = Math.min(this.low + 0.25 * dt, v);
+      const moved = best > 0 && best !== this.pinched && d[best - 1] < PINCH_ON && d[best - 1] < v - 0.12;
+      const off = clamp(this.low + 0.2, PINCH_OFF, PINCH_WIDE), wide = v > PINCH_WIDE;
+      if (!(v > off || moved || (fist && this.f.reach[i] < REACH_MIN))) { this.openFor = -1; return; }
+      // The first sighting starts the clock; a single one may always be a slip of the model, and in a blurred, moving hand
+      // several in a row are. A resting hand that is suddenly wide open has let go.
+      this.openFor = this.openFor < 0 ? 0 : this.openFor + dt;
+      if (v > this.low + 0.3 && dt > 0.045 && this.releaseAfter < 0.1 && moving < 0.2) this.openFor = 1;
+      if (this.openFor > 0 && this.openFor >= Math.max(this.releaseAfter, wide ? 0.03 : 0.06, 0.2 * moving)) {
+        this.toggles[i]++; this.pinched = 0; this.openFor = this.nearFor = -1;
+        for (let k = 0; k < 4; k++) top[k] = Math.max(d[k], PINCH_ON);
       }
       return;
     }
-    this.candidateFrames = near && best === this.candidate ? this.candidateFrames + 1 : near ? 1 : 0;
-    this.candidate = near ? best : 0;
-    if (near && (this.candidateFrames >= (this.cautious && this.samples < 6 ? 3 : 2) || (d[best - 1] < PINCH_SURE && !(this.cautious && this.samples < 6)))) {
-      this.pinched = best;
-      this.toggles[best - 1]++;
-      this.openFrames = 0; this.openTime = 0;
-    }
+    const v = best ? d[best - 1] : 9, fell = best ? top[best - 1] - v : 0;
+    // Evidence per second: how close the tips are and how far they came. A moving hand is seen worse and has to show more.
+    let sign = (0.31 - v) / 0.08 + Math.min(4, (fell - 0.06) / 0.08) - 1.5 * moving;
+    // Came into view already closed: nobody saw the fingers move.
+    if (this.age < 0.6) sign = Math.max(sign, (0.34 - v) / 0.08 - 1.5 * moving);
+    // Closed too slowly or behind the other hand: fingers that stay together on a resting hand are a pinch after a moment.
+    if (v < 0.3) sign = Math.max(sign, 0.1 * (1 - 2 * moving));
+    if (!best || blocked || sign <= 0 || v > 0.5) { this.nearFor = -1; this.candidate = 0; this.signs = 0; return; }
+    if (best !== this.candidate || this.nearFor < 0) { this.nearFor = 0; this.signs = sign * Math.min(dt, 0.06) * 0.5; } else { this.nearFor += dt; this.signs += sign * Math.min(dt, 0.1); }
+    this.candidate = best;
+    // The first guesses about a hand that has just come into view are poor.
+    if (this.signs >= 0.035 && !(this.cautious && this.age < 0.18 && this.nearFor < 0.1)) { this.pinched = best; this.toggles[best - 1]++; this.openFor = -1; this.low = v; }
   }
 
   private stepTaps(dt: number) {
@@ -198,10 +236,40 @@ export class Recognizer {
     if (m || r) return 'none';
     if (p) return t ? 'phone' : 'none';
     if (Math.min(c[1], c[2], c[3], c[4]) < 0.5) return 'none';
-    if (t) return this.f.thumbUp > 0.5 ? 'thumbsUp' : this.f.thumbUp < -0.5 ? 'thumbsDown' : 'fist';
+    // A thumb pointing down cannot rest on a fist: there it counts long before it is stretched.
+    if (c[0] < 0.45 && this.f.thumbUp < -0.3) return 'thumbsDown';
+    if (t) return this.f.thumbUp > 0.5 ? 'thumbsUp' : 'fist';
     return 'fist';
   }
 }
+
+/** One hand as seen in one picture. HandMapper is one. */
+export interface HandSample {
+  /** palm (sx, sy) on the screen plane, z in the world */
+  aim: ArrayLike<number>;
+  /** 63 metric offsets from the palm centre, for recognition */
+  local: ArrayLike<number>;
+  /** the offsets to draw, see HandMapper.shape */
+  shape: ArrayLike<number>;
+  tips?: ArrayLike<number>;
+  /** Turns a point given like `local` into one like `shape`. */
+  place(x: number, y: number, z: number, out: Float64Array, at: number): void;
+}
+const N = 63, GRIP = 63;
+
+/**
+ * Where thumb and index meet, seen from the palm (its own axes). The hand points with this spot and not with the middle
+ * between the two tips: that one wanders by half a finger while they close and open, and would drag along whatever it holds.
+ */
+function gripOf(side: Side): Vec3 {
+  const p = synthesizeHand(side, { palm: { x: 0, y: 0, z: 0 } }, new Float64Array(63));
+  return unturn(measure(p, side, createFeatures()).rotation, meetingPoint(side));
+}
+function turn(q: Quat, v: Vec3): Vec3 {
+  const x = 2 * (q.y * v.z - q.z * v.y), y = 2 * (q.z * v.x - q.x * v.z), z = 2 * (q.x * v.y - q.y * v.x);
+  return { x: v.x + q.w * x + q.y * z - q.z * y, y: v.y + q.w * y + q.z * x - q.x * z, z: v.z + q.w * z + q.x * y - q.y * x };
+}
+const unturn = (q: Quat, v: Vec3) => turn({ x: -q.x, y: -q.y, z: -q.z, w: q.w }, v);
 
 export interface ChannelOptions {
   /** Simulated hands are exact: no smoothing, no outlier rejection, no confirmation delay. */
@@ -213,46 +281,52 @@ export class HandChannel {
   readonly recognizer: Recognizer;
   /** screen-plane aim of the palm centre (x, y) and world depth z. Filtering here rather than in world space
    *  keeps depth noise from shaking where the hand points. */
-  private readonly aimXY = new OneEuro(2);
+  private readonly aimXY = new OneEuro(2, 2, 1, 0.5, 4);
   private readonly aimZ = new OneEuro(1);
-  private readonly shape = new OneEuro(63, 3);
+  /** The 21 drawn offsets and, last, the one of the meeting point. */
+  private readonly shape = new OneEuro(N + 3, 3);
   private readonly fine = new OneEuro(63, 3, 5, 6);
+  private readonly gaps = new OneEuro(4, 1, 6, 3);
   private readonly gateXY = new OutlierGate(2, 1.1);
   private readonly gateZ = new OutlierGate(1, 1.4);
-  private readonly glideAim = new Glide(3, 45);
-  private readonly glideShape = new Glide(63, 40, false);
-  private readonly tmp = new Float64Array(63);
+  private readonly glideAim = new Glide(3);
+  private readonly glideShape = new Glide(N + 3, false);
+  private readonly drawn = new Float64Array(N + 3);
+  private readonly grip: Vec3;
   private readonly aim = new Float64Array(3);
   private readonly one = new Float64Array(1);
   private readonly lastPalm: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly palmNow: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly eye: Vec3 = { x: 0, y: 0, z: 0 };
   private lastT = -1; private lastSeen = -1; private seenCount = 0;
-  private view: ViewName = 'room'; private jumped = false;
-  private live = false; private confidence = 0; private rejected = 0;
+  private view: ViewName = 'room'; private jumped = false; private turned = false;
+  private live = false; private confidence = 0; private rejected = 0; private firm = 0; private pace = 0;
 
   constructor(readonly side: Side, private readonly opt: ChannelOptions) {
     this.state = createHandState(side);
     this.recognizer = new Recognizer(!opt.direct);
+    this.grip = gripOf(side);
   }
+  /** Something may be hanging on this hand. */
+  get holding() { return this.recognizer.pinched > 0 || this.recognizer.gesture === 'fist'; }
 
   configure(smoothing: number, view: ViewName) {
     // Over the live picture any lag shows at once, while a little jitter hides in it.
     if (view === 'ar') smoothing *= 0.5;
-    tune(this.aimXY, smoothing, [3.2, 2.2], [0.7, 0.9]);
+    tune(this.aimXY, smoothing, [3.2, 2.2], [1.6, 1.8]);
     tune(this.aimZ, smoothing, [1.4, 0.7], [0.35, 0.3]);
     tune(this.shape, smoothing, [4.5, 5], [1.2, 2.5]);
   }
 
-  /** t: capture time (ms), now: arrival time (ms). aim = palm (sx, sy, z); local = 63 metric offsets from the palm
-   *  centre, for recognition; shape = the offsets to draw, see HandMapper.shape. */
-  push(aim: ArrayLike<number>, local: ArrayLike<number>, shape: ArrayLike<number>, view: ViewName, confidence: number, t: number, now: number, releaseAfter = 0.03) {
+  /** t: capture time (ms), now: arrival time (ms) */
+  push(sample: HandSample, view: ViewName, confidence: number, t: number, now: number, releaseAfter = 0.03) {
+    const { aim, local, tips } = sample;
     this.recognizer.releaseAfter = releaseAfter;
     if (view !== this.view) {
       // Same hand, different coordinates: start the position filters afresh, keep pinches and gestures.
       this.view = view;
       for (const x of [this.aimXY, this.aimZ, this.shape, this.gateXY, this.gateZ, this.glideAim, this.glideShape]) x.reset();
-      this.jumped = true;
+      this.jumped = this.turned = true;
     }
     const gap = this.lastSeen < 0 ? Infinity : now - this.lastSeen;
     if (!this.live && gap > 250) { this.seenCount = 0; this.restart(); }
@@ -267,25 +341,42 @@ export class HandChannel {
       }
       this.rejected = 0;
       const z = okZ ? aim[2] : this.aimZ.x[0];
-      const xy = this.aimXY.step(aim, dt);
+      const xy = this.aimXY.step(aim, dt), far = Math.hypot(xy[0] - this.aim[0], xy[1] - this.aim[1]) / dt;
+      this.pace += ((this.seenCount ? Math.min(30, far) : 0) - this.pace) * (1 - Math.exp(-dt / 0.05));
       this.aim[0] = xy[0]; this.aim[1] = xy[1];
       this.one[0] = z;
       this.aim[2] = this.aimZ.step(this.one, dt)[0];
-      this.recognizer.step(this.fine.step(local, dt), this.side, dt);
-      this.glideAim.push(this.aim, dt);
-      this.glideShape.push(this.shape.step(shape, dt), dt);
+      this.recognizer.step(this.fine.step(local, dt), this.side, dt, tips && this.gaps.step(tips, dt), this.pace);
+      this.point(sample, dt);
+      this.glideAim.push(this.aim, dt, (now - t) / 1000);
+      this.glideShape.push(this.shape.step(this.drawn, dt), dt);
     } else {
       this.recognizer.step(local, this.side, dt);
+      this.point(sample, 0);
       this.glideAim.snap(aim);
-      this.glideShape.snap(shape);
+      this.glideShape.snap(this.drawn);
     }
     this.lastT = t; this.lastSeen = now; this.confidence = confidence;
     this.seenCount++;
     if (!this.live && (this.opt.direct || this.seenCount >= 2)) this.live = true;
   }
 
+  /** Copies the drawn offsets and adds the meeting point, whose place on this hand is learned while it pinches. */
+  private point(sample: HandSample, dt: number) {
+    const { local, shape } = sample;
+    const q = this.recognizer.f.rotation, g = this.grip, { drawn } = this;
+    this.firm = this.recognizer.pinched === 1 && this.recognizer.f.pinch[0] < PINCH_ON ? this.firm + dt : 0;
+    if (this.firm > 0.12 && !this.opt.direct) {
+      const m = unturn(q, { x: (local[12] + local[24]) / 2, y: (local[13] + local[25]) / 2, z: (local[14] + local[26]) / 2 }), k = 1 - Math.exp(-dt / 1.5);
+      for (const a of AXES) g[a] += clamp(m[a] - g[a], -0.3, 0.3) * k;
+    }
+    const at = turn(q, g);
+    for (let i = 0; i < N; i++) drawn[i] = shape[i];
+    sample.place(at.x, at.y, at.z, drawn, GRIP);
+  }
+
   private restart() {
-    for (const x of [this.aimXY, this.aimZ, this.shape, this.fine, this.gateXY, this.gateZ, this.glideAim, this.glideShape, this.recognizer]) x.reset();
+    for (const x of [this.aimXY, this.aimZ, this.shape, this.fine, this.gaps, this.gateXY, this.gateZ, this.glideAim, this.glideShape, this.recognizer]) x.reset();
     this.lastT = -1; this.rejected = 0;
   }
   /** Make the hand disappear at the next update without waiting for the grace period. */
@@ -333,13 +424,11 @@ export class HandChannel {
       }
     }
     s.palm.x = palm.x; s.palm.y = palm.y; s.palm.z = palm.z;
-    for (let i = 0; i < 21; i++) {
-      const o = s.points[i];
+    for (let i = 0; i < 22; i++) {
+      const o = i < 21 ? s.points[i] : s.pinchPoint;
       if (this.view === 'ar') unprojectNeutral(aim[0] + local[i * 3], aim[1] + local[i * 3 + 1], aim[2] + local[i * 3 + 2], o);
       else { o.x = palm.x + local[i * 3]; o.y = palm.y + local[i * 3 + 1]; o.z = palm.z + local[i * 3 + 2]; }
     }
-    const a = s.points[4], b = s.points[8];
-    s.pinchPoint.x = (a.x + b.x) / 2; s.pinchPoint.y = (a.y + b.y) / 2; s.pinchPoint.z = (a.z + b.z) / 2;
     const c = projectToScreen(s.pinchPoint, effectiveEye(headEye, parallax, this.eye), screen);
     s.cursor.x = c.x; s.cursor.y = c.y;
 
@@ -353,7 +442,11 @@ export class HandChannel {
       const target = s.pinch[i].down ? Math.max(0.75, invLerp(0.8, PINCH_SURE, f.pinch[i])) : invLerp(0.8, PINCH_SURE, f.pinch[i]) * tucked;
       s.pinch[i].strength += (target - s.pinch[i].strength) * k;
     }
-    slerp(s.rotation, f.rotation, k);
+    // In the mirror (see handMapping.ts) S R S turns the other way about x and y.
+    const q = f.rotation, m = this.view === 'ar' ? -1 : 1;
+    goal.x = q.x * m; goal.y = q.y * m; goal.z = q.z; goal.w = q.w;
+    slerp(s.rotation, goal, this.turned ? 1 : k);
+    this.turned = false;
     s.roll = wrap(s.roll + wrap(f.roll - s.roll) * k);
     if (s.gesture !== r.gesture) { s.gesture = r.gesture; s.gestureHeld = 0; } else s.gestureHeld += dt;
   }
@@ -368,6 +461,7 @@ export function toAimAndLocal(world: ArrayLike<number>, aim: Float64Array, local
   aim[0] = x * k; aim[1] = y * k; aim[2] = z;
 }
 
+const goal: Quat = { x: 0, y: 0, z: 0, w: 1 };
 export const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 function slerp(a: Quat, b: Quat, t: number) {
   const d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w, s = d < 0 ? -1 : 1;

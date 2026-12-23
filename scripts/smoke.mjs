@@ -1,13 +1,15 @@
 // Drives the real Electron app and takes screenshots.
 //   node scripts/smoke.mjs sim|camera [outDir] [exe]     camera needs CLIP=<fake camera .mjpeg/.y4m>
 import { _electron } from 'playwright-core';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readLog } from '../src/diag/format.ts';
 const [kind = 'sim', out = 'tests/out/smoke', exe] = process.argv.slice(2); mkdirSync(out, { recursive: true });
 const clip = process.env.CLIP, errors = new Set();
-const app = await _electron.launch({ executablePath: exe ?? createRequire(import.meta.url)('electron'), args: [...(exe ? [] : ['.']), '--mute-audio',
+const saves = mkdtempSync(join(tmpdir(), 'jarvis-saves-'));
+const app = await _electron.launch({ env: { ...process.env, JARVIS_SAVE_DIR: saves }, executablePath: exe ?? createRequire(import.meta.url)('electron'), args: [...(exe ? [] : ['.']), '--mute-audio',
   '--use-fake-device-for-media-stream', ...(clip ? [`--use-file-for-fake-video-capture=${clip}`] : []), `--user-data-dir=${mkdtempSync(join(tmpdir(), 'jarvis-'))}`] });
 const page = await app.firstWindow();
 page.on('console', m => { if (/error|warn/.test(m.type()) && !/XNNPACK/.test(m.text())) errors.add(`${m.type()}: ${m.text().slice(0, 300)}`); });
@@ -45,6 +47,11 @@ if (kind === 'sim') {
   for (const i of ['strings', 'chords', 'stretch', 'voice', 'beat']) { await instrument(i); await wait(2300); await shot('1-' + i); console.log(i, 'level', await level()); }
   console.log(JSON.stringify(await page.evaluate(() => ({ s: __jarvis.camera.status, d: __jarvis.camera.diagnostics, voice: __jarvis.audio.voice.state }))));
   await page.evaluate(() => { __jarvis.settings.set({ arWorkspace: true }); __jarvis.setMode('workspace'); }); await wait(1500); await shot('2-workspace-ar');
+}
+if (!exe) { // the packaged app would write into the real folders
+  await page.evaluate(() => __jarvis.diag.save());
+  const log = await readLog(readFileSync(join(saves, readdirSync(saves).find(f => f.endsWith('.json'))), 'utf8'));
+  console.log(log.summary.join('\n') + `\n${log.records.length} records, ${log.events.length} events`);
 }
 console.log('errors', JSON.stringify([...errors], null, 1));
 await app.close();

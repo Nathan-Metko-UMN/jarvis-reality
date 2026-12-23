@@ -3,7 +3,7 @@ import { clamp, damp, smoothstep } from '../../core/math';
 import { noteName } from '../../core/scales';
 import { harmonyInterval } from '../harmony';
 import { type Instrument, Label, type MusicFrame, SIDE_EDGE } from '../instrument';
-import { type HandInput, Stepper } from '../machines';
+import { type HandInput, SlowDown, Stepper } from '../machines';
 import { HARMONY_EDGES, PITCH_EDGES, PITCH_STEPS, formantShift, harmonyLevel, robotAmount, stageDistance, voiceDelay } from '../mapping';
 import { AMBER, CYAN, ICE, type RGB, WHITE, mixRGB } from '../paint';
 import type { ChordsInstrument } from './chords';
@@ -18,7 +18,7 @@ export class VoiceInstrument implements Instrument {
   };
   /** one array per number of voices, so nothing is allocated while singing */
   private readonly parts: number[][] = [[], [0], [0, 0], [0, 0, 0]];
-  private readonly voices = new Stepper(HARMONY_EDGES); private readonly step = new Stepper(PITCH_EDGES, AS_SUNG);
+  private readonly voices = new Stepper(HARMONY_EDGES); private readonly step = new SlowDown(PITCH_EDGES, AS_SUNG);
   private delay = 0; private wide = 0; private robot = 0; private formant = 0; private frozen = false; private sung = 60;
   private level = 0; private readonly seen = [0, 0];
   private readonly tDelay = new Label(percent('Delay')); private readonly tRobot = new Label(percent('Robot')); private readonly tNote = new Label(noteName);
@@ -37,8 +37,9 @@ export class VoiceInstrument implements Instrument {
     this.calm();
     if (v) { this.send(v); v.stop(); }
   }
+  retry(): void { const s = this.input?.state; if (s === 'denied' || s === 'no-mic' || s === 'error') this.input = null; } // update() opens it again
   /** Back to the plain voice. */
-  private calm(): void { this.voices.step = 0; this.step.step = AS_SUNG; this.delay = this.wide = this.robot = this.formant = 0; this.frozen = false; }
+  private calm(): void { this.voices.step = 0; this.step.reset(); this.delay = this.wide = this.robot = this.formant = 0; this.frozen = false; }
   private open(audio: AudioEngine, micId: string): void {
     if (this.input && micId === this.micId) return;
     const v = audio.voice; this.input = v; this.micId = micId;
@@ -56,7 +57,8 @@ export class VoiceInstrument implements Instrument {
     const v = this.input!, both = L.usable && R.usable, dist = both ? stageDistance(L.x, L.y, R.x, R.y, f.s) : 0;
     L.engaged = R.engaged = false;
     if (L.live) { this.voices.update(L.y); this.frozen = L.fist; } else if (!L.usable) { this.voices.step = 0; this.frozen = false; }
-    if (R.live) this.step.update(R.y); else if (!R.usable) this.step.step = AS_SUNG;
+    // A hand that got lost low is on its way to the lap: do not hold its pitch.
+    if (R.live) this.step.update(dt, R.y); else if (!R.usable || (!R.raw.present && R.y < -0.5)) this.step.reset();
     const k = damp(12, dt);
     this.delay += ((both ? voiceDelay(dist) : 0) - this.delay) * k;
     this.wide += ((both && this.frozen ? smoothstep(0.25, 0.75, dist) : 0) - this.wide) * k;

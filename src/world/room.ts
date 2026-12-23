@@ -3,21 +3,25 @@ import { COMMON, HOLO_BLEND, STROKE, type Uniforms } from './shared';
 
 // ───────────── shell: floor, ceiling, walls. Unit coordinates, sized to the screen in the vertex shader. ─────────────
 
+/** It fills the screen in every frame, so whatever changes slowly along the depth is worked out per vertex, in this many slices. */
+const SLICES = 24;
+
 function shellGeometry(): THREE.BufferGeometry {
   // face id: 0 floor, 1 ceiling, 2 left, 3 right, 4 back. (x, y) = ±1 of the half extents, z = depth 0..1
-  const quads: number[][][] = [
-    [[-1, -1, 0], [1, -1, 0], [1, -1, 1], [-1, -1, 1]],
-    [[-1, 1, 0], [-1, 1, 1], [1, 1, 1], [1, 1, 0]],
-    [[-1, -1, 0], [-1, -1, 1], [-1, 1, 1], [-1, 1, 0]],
-    [[1, -1, 0], [1, 1, 0], [1, 1, 1], [1, -1, 1]],
-    [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
-  ];
   const pos: number[] = [], face: number[] = [], index: number[] = [];
-  quads.forEach((q, f) => {
+  const quad = (f: number, ...corners: number[][]) => {
     const b = pos.length / 3;
-    for (const v of q) { pos.push(...v); face.push(f); }
+    for (const v of corners) { pos.push(...v); face.push(f); }
     index.push(b, b + 1, b + 2, b, b + 2, b + 3);
-  });
+  };
+  for (let i = 0; i < SLICES; i++) {
+    const n = (i / SLICES) ** 2, m = ((i + 1) / SLICES) ** 2; // finer near the glass, where a slice covers more of the screen
+    quad(0, [-1, -1, n], [1, -1, n], [1, -1, m], [-1, -1, m]);
+    quad(1, [-1, 1, n], [-1, 1, m], [1, 1, m], [1, 1, n]);
+    quad(2, [-1, -1, n], [-1, -1, m], [-1, 1, m], [-1, 1, n]);
+    quad(3, [1, -1, n], [1, 1, n], [1, 1, m], [1, -1, m]);
+  }
+  quad(4, [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('aFace', new THREE.Float32BufferAttribute(face, 1));
@@ -28,55 +32,56 @@ function shellGeometry(): THREE.BufferGeometry {
 const SHELL_VERT = /* glsl */`
 ${COMMON}
 attribute float aFace;
-varying vec3 vP; varying float vFace;
+varying vec3 vP, vG, vBase; varying vec4 vE; varying vec2 vI; varying float vFloor;
 void main() {
-  vP = vec3(position.xy * uHalf, -position.z * DEPTH);
-  vFace = aFace;
-  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
+  bool side = aFace > 1.5 && aFace < 3.5, back = aFace > 3.5;
+  vec3 p = vec3(position.xy * uHalf, -position.z * DEPTH);
+  float d = -p.z, fog = exp(-d * .17), haze = 1. - exp(-d * .1), lit = 1. + .9 * uBreath;
+  vec2 cells = max(vec2(2.), floor(2. * uHalf / .42 + .5)), across = (p.xy + uHalf) / (2. * uHalf) * cells;
+  vP = p;
+  // grid coordinates: a line at every integer. z = the heavier ribs, one every 2 units of depth
+  vG = back ? vec3(across, .5) : vec3(side ? across.y : across.x, d / .4, d / 2.);
+  // distance to the edges of the face = zw - abs(xy)
+  vE = back ? vec4(p.xy, uHalf) : side ? vec4(p.y, 0., uHalf.y, 99.) : vec4(p.x, 0., uHalf.x, 99.);
+  // near black, a breath of blue toward the far end
+  vBase = mix(vec3(.0016, .0040, .0075), vec3(.0030, .0105, .0190), haze) * lit;
+  vI = vec2(fog * lit, (back ? 1.4 : 1.) * .25 * fog * lit);
+  vFloor = 1. - min(1., aFace);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+  gl_Position.z = gl_Position.w * .999999; // behind everything, so that a model saves the pixels it covers
 }`;
 
 const SHELL_FRAG = /* glsl */`
 ${COMMON}${STROKE}
 uniform vec4 uMark[2];
-varying vec3 vP; varying float vFace;
-/** repeating line at every integer of x; fades to its average once cells get smaller than ~3 px */
-float gridLine(float x, float w) {
-  float f = fwidth(x) + 1e-6;
-  return strokeF(abs(fract(x - .5) - .5), w, f) * (1. - smoothstep(.2, .55, f));
-}
+varying vec3 vP, vG, vBase; varying vec4 vE; varying vec2 vI; varying float vFloor;
 void main() {
-  bool isFloor = vFace < .5, side = vFace > 1.5 && vFace < 3.5, back = vFace > 3.5;
-  float d = -vP.z, fog = exp(-d * .17), haze = 1. - exp(-d * .1);
-  vec2 cells = max(vec2(2.), floor(2. * uHalf / .42 + .5)), size = 2. * uHalf / cells;
-  vec2 across = (vP.xy + uHalf) / size;
-  float lit = 1. + .9 * uBreath;
-
-  // near black, a breath of blue toward the far end
-  vec3 col = mix(vec3(.0016, .0040, .0075), vec3(.0030, .0105, .0190), haze) * lit;
-  float lines, rib = 0.;
-  if (back) lines = max(gridLine(across.x, .005), gridLine(across.y, .005));
-  else {
-    lines = max(gridLine(side ? across.y : across.x, .005), gridLine(d / .4, .005));
-    rib = gridLine(d / 2., .0022);
-  }
-  col += CYAN * (lines * .065 + rib * .13) * fog * lit;
-
+  // repeating lines at every integer; they fade to their average once cells get smaller than ~3 px
+  const vec3 W = vec3(.005, .005, .0022);
+  vec3 f = fwidth(vG) + 1e-6, w = max(W, f * .55);
+  vec3 line = clamp((w - abs(fract(vG - .5) - .5)) / f + .5, 0., 1.) * min(vec3(1.), W / w * 1.35) * clamp((.5 - f) * 3.3, 0., 1.);
+  float lines = max(line.x, line.y);
   // the edges of the box carry most of the depth
-  vec2 e = uHalf - abs(vP.xy);
-  float seam = back ? min(e.x, e.y) : side ? e.y : e.x;
-  col += CYAN * strokeF(seam, .0035, fwidth(seam)) * (back ? 1.4 : 1.) * .25 * fog * lit;
+  vec2 e = vE.zw - abs(vE.xy); float seam = min(e.x, e.y);
+  vec3 col = vBase + CYAN * ((lines * .065 + line.z * .13) * vI.x + strokeF(seam, .0035, fwidth(seam)) * vI.y);
 
-  float behind = d - uWaveD;
-  col += CYAN * uWave * step(0., behind) * exp(-behind * 1.4) * (lines * .8 + rib * 1.4 + .02) * mix(fog, 1., .4);
-
-  if (isFloor) {
-    float R = length(vP.xz + vec2(0., 2.6)), s = min(uHalf.x * .5, .95), f = fwidth(R);
-    col += CYAN * (strokeF(abs(R - s), .004, f) * .30 + exp(-R * R / (s * s) * 1.8) * .010) * lit;
+  if (uWave > 0.) {
+    float behind = -vP.z - uWaveD;
+    col += CYAN * uWave * step(0., behind) * exp(-behind * 1.4) * (lines * .8 + line.z * 1.4 + .02) * mix(vI.x, 1., .4);
+  }
+  vec2 px = fwidth(vP.xz); // out here: a derivative inside the branch would make the compiler run it for every wall too
+  if (vFloor > .5) {
+    vec2 q = vP.xz + vec2(0., 2.6);
+    float R = length(q), s = min(uHalf.x * .5, .95);
+    col += CYAN * (strokeF(abs(R - s), .004, dot(abs(q), px) / max(R, .01)) * .30 + exp(-R * R / (s * s) * 1.8) * .010) * (1. + .9 * uBreath);
     for (int i = 0; i < 2; i++) {                 // where each hand is, straight below it
-      vec4 m = uMark[i];
-      float r = length(vP.xz - m.xy), g = fwidth(r);
-      col *= 1. - .6 * m.z * exp(-r * r * 60.);
-      col += CYAN * m.z * (strokeF(abs(r - .09 - .05 * m.w), .004, g) * .55 + strokeF(r, .012, g) * .8);
+      vec4 m = uMark[i]; q = vP.xz - m.xy;
+      float r2 = dot(q, q), r = sqrt(r2);
+      if (m.z > 0. && r2 < .1) {
+        float g = dot(abs(q), px) / max(r, .01) + 1e-4;
+        col *= 1. - .6 * m.z * exp(-r2 * 60.);
+        col += CYAN * m.z * (strokeF(abs(r - .09 - .05 * m.w), .004, g) * .55 + strokeF(r, .012, g) * .8);
+      }
     }
   }
   gl_FragColor = vec4(col, 1.);
@@ -123,10 +128,10 @@ export class Room {
       this.group.add(o);
       return o;
     };
-    // The shell never writes or tests depth: it is a backdrop. A hand or model pushed "through" a wall stays visible.
+    // Infinitely far away and drawn after all solid things: a hand or model pushed "through" a wall stays visible.
     add(new THREE.Mesh(shellGeometry(), new THREE.ShaderMaterial({
-      uniforms: u, depthTest: false, depthWrite: false, side: THREE.DoubleSide, vertexShader: SHELL_VERT, fragmentShader: SHELL_FRAG,
-    })), -1000);
+      uniforms: u, depthWrite: false, side: THREE.DoubleSide, vertexShader: SHELL_VERT, fragmentShader: SHELL_FRAG,
+    })), 1000);
 
     const seeds = new Float32Array(MAX_DUST * 4);
     // Golden-ratio style low-discrepancy sequence: even cover, no clumps, any prefix is also evenly spread.

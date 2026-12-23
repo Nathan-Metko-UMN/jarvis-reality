@@ -2,7 +2,7 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial, SRGBColorSpace, Vector2, Vector3,
 } from 'three';
 import type { ScreenInfo, Vec3 } from '../core/types';
-import { damp } from '../core/math';
+import { clamp, damp } from '../core/math';
 import { worldHalf } from './interaction';
 import type { Model } from './model';
 import { AMBER, CYAN } from './shaders';
@@ -114,6 +114,8 @@ export class Dial {
 }
 
 const LABEL_W = 1024, LABEL_H = 256;
+/** Pixels taken by the button column on the right, as ui/style.css lays it out: 5.9 rem wide, --edge away from the side, plus a little air. */
+const toolbar = (s: ScreenInfo) => 7.1 * clamp(8 + Math.min(0.0047 * s.pxWidth, 0.0083 * s.pxHeight), 14, 32) + 0.036 * s.pxWidth;
 
 /** Floating name tag. One canvas, redrawn only when its text changes. */
 class Label {
@@ -255,7 +257,8 @@ export class Decor {
       if (r && this.label.mesh.visible) {
         const wh = worldHalf(r, tmp), away = Math.max(0.5, (eye.z - r.position.z) / 6), width = 0.5 * screen.height * away;
         // keep the tag inside the picture: anchor at the upper right corner, slide left near the edge
-        const edge = eye.x + (screen.width / 2 - eye.x) * away - width - 0.05 * away, top = eye.y + (screen.height / 2 - eye.y) * away - width * 0.3;
+        const side = (toolbar(screen) * screen.width) / screen.pxWidth, left = eye.x + (0.05 - screen.width / 2 - eye.x) * away;
+        const edge = Math.max(left, eye.x + (screen.width / 2 - side - eye.x) * away - width), top = eye.y + (screen.height / 2 - eye.y) * away - width * 0.3;
         this.label.mesh.position.set(Math.min(r.position.x + wh.x * 0.55, edge), Math.min(r.position.y + wh.y + 0.04, top), r.position.z);
         this.label.mesh.scale.setScalar(width);
       }

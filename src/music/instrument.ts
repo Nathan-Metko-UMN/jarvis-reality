@@ -11,6 +11,8 @@ export interface MusicFrame {
   paint: Painter; audio: AudioEngine;
   /** 0..1 fade-in after an instrument switch */
   fade: number;
+  /** seconds between two results of the hand tracker, smoothed: 1/30 on a fast machine, 1/12 on a slow one */
+  gap: number;
 }
 export interface Instrument {
   /** One plain sentence: how to start. */
@@ -23,6 +25,8 @@ export interface Instrument {
   readout(): string;
   /** Raised arms may start the build-up now: nothing here depends on the height of the hands. */
   readonly armsFree: boolean;
+  /** Something the instrument needs was missing and may be there now. */
+  retry?(): void;
   dispose?(): void;
 }
 export const TITLE: Record<InstrumentName, string> = {

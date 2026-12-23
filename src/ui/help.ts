@@ -10,48 +10,48 @@ const CARDS: Record<Exclude<Tab, 'keys'>, [PictureName, string, string][]> = {
     ['grab', 'Grab', 'Pinch or make a fist on a model, then move and turn your hand.'],
     ['scale2', 'Scale and rotate', 'Add your second hand. Pull apart to grow, twist to turn.'],
     ['moveScene', 'Move the scene', 'Pinch empty space with both hands to move everything.'],
-    ['throw', 'Throw', 'Let go while your hand is still moving.'],
-    ['explode', 'Explode', 'Spread both open hands to pull a model into its parts.'],
-    ['doublePinch', 'Change style', 'Pinch twice quickly: original, hologram, wireframe.'],
-    ['remove', 'Delete', 'Hold a thumbs down over the selected model.'],
-    ['look', 'Look around', 'In the hologram room, lean your head to see past a model.'],
+    ['throw', 'Throw', 'Flick your hand quickly and let go on the way. Let go with a still hand and it stays.'],
+    ['explode', 'Explode', 'Rest both open hands beside the selected model for a moment, then pull them apart.'],
+    ['doublePinch', 'Change style', 'Pinch a model twice quickly: original, hologram, wireframe.'],
+    ['remove', 'Delete', 'Hold a still thumbs down on a model until the ring is full.'],
+    ['look', 'Look around', 'In the hologram room, move your head to see past a model. Wrong direction? Press C.'],
   ],
   instruments: [
     ['stringMake', 'Strings: make one', 'Pinch with both hands and pull apart. Longer is lower.'],
-    ['stringPluck', 'Strings: pluck', 'Swipe a finger through a string.'],
+    ['stringPluck', 'Strings: pluck', 'Point with one finger and brush it through a string.'],
     ['stringTune', 'Strings: re-tune', 'Pinch an end and stretch it.'],
     ['stringMove', 'Strings: move', 'Pinch the middle and carry it.'],
-    ['stringDelete', 'Strings: delete', 'Close a fist on it.'],
+    ['stringDelete', 'Strings: delete', 'Hold a fist on it for a second. A pinch on its trace brings it back for five seconds.'],
     ['chords', 'Chords', 'Fingers up choose the chord, height is volume, a fist is silence.'],
-    ['stretch', 'Stretch', 'Pinch both hands and pull the wave. Height is brightness.'],
-    ['voice', 'Voice', 'Sing. Hands apart: echo. Left height: harmonies. Right height: pitch. Open right hand: robot. Left fist: hold the note.'],
-    ['time', 'Time', 'A fist grabs the last sound. Pull apart to slow time, height is pitch.'],
-    ['beat', 'Beat', 'Touch thumb to fingers for drums. Left palm height sets how busy the groove is.'],
+    ['stretch', 'Stretch', 'Pinch with both hands and pull apart. Farther is higher, lifting makes it brighter.'],
+    ['voice', 'Voice', 'Sing. Hands apart: echo. Left height: harmonies. Right height: pitch. Right fist: robot. Left fist: hold the note.'],
+    ['time', 'Time', 'A fist grabs the last two bars. Pull your hands apart to slow them, height is pitch.'],
+    ['beat', 'Beat', 'Touch thumb and finger to drum. An open, still left palm starts a beat, its height fills it.'],
     ['harmonics', 'Harmonics', 'Each finger is an overtone. Palms apart stretch them.'],
-    ['sculpt', 'Sculpt', 'Pinch the spectrum and pull it.'],
+    ['sculpt', 'Sculpt', 'Pinch the line and pull it up or down. Clap to make it flat.'],
   ],
   loops: [
     ['loopTap', 'Record, play, mute', 'Pinch a cell. It starts at the next bar and loops by itself.'],
-    ['loopHold', 'Clear', 'Keep the pinch until the ring is empty. Undo stays for five seconds.'],
+    ['loopHold', 'Clear', 'Keep the pinch for a second, until the ring is empty. Undo stays for five seconds.'],
     ['loopDub', 'Overdub', 'Pinch with your middle finger to add a layer.'],
     ['loopDrag', 'Volume', 'Pinch and drag sideways.'],
-    ['drop', 'Build and drop', 'Raise both arms, then drop them.'],
-    ['switchInst', 'Switch instrument', 'Hold a rock sign for the next one, a phone sign for the previous one. Not while playing Chords.'],
+    ['drop', 'Build and drop', 'Raise both arms high for about a second, then drop them quickly. Your hands may leave the picture at the top.'],
+    ['switchInst', 'Switch instrument', 'Hold a rock sign still for about a second for the next one, a phone sign for the previous one. Not in Chords.'],
   ],
 };
 const KEYS: [string, [string[], string][]][] = [
-  ['Everywhere', [[['Tab'], 'Switch between Workspace and Music'], [['V'], 'Camera picture on or off'], [['R'], 'Recenter the view'], [['H'], 'Show or hide this help'], [['F11', 'F'], 'Full screen'], [['Ctrl + O'], 'Open 3D files'], [['Esc'], 'Close panels']]],
+  ['Mouse mode', [[['Left button'], 'Pinch: grab and move'], [['Right button'], 'Fist'], [['Wheel'], 'Nearer or further'], [['Shift'], 'Both hands, mirrored: resize and turn'], [['Button + Ctrl'], 'Turn what you hold on the spot'], [['Alt'], 'Move your head']]],
+  ['Everywhere', [[['Tab'], 'Switch between Workspace and Music'], [['V'], 'Camera picture on or off'], [['R'], 'Recenter the view'], [['C'], '3D calibration: set up the window effect'], [['H'], 'Show or hide this help'], [['F11', 'F'], 'Full screen'], [['Ctrl + O'], 'Open 3D files'], [['L'], 'Save the test log'], [['P'], 'Show or hide the speed line'], [['Esc'], 'Close panels']]],
   ['Music', [[['1', '8'], 'Pick an instrument'], [['Shift + 1', '6'], 'Record or mute a loop'], [['F1', 'F6'], 'The same loops'], [['Space'], 'Start or stop the beat'], [['T'], 'Tap the tempo']]],
-  ['Workspace', [[['Ctrl + Z'], 'Undo'], [['Del'], 'Delete the selected model']]],
-  ['Mouse mode', [[['Left button'], 'Pinch'], [['Right button'], 'Fist'], [['Wheel'], 'Nearer or further'], [['Shift'], 'Both hands, mirrored'], [['Alt'], 'Move your head']]],
+  ['Workspace', [[['Ctrl + Z'], 'Undo'], [['Space'], 'Stop or continue the sound'], [['Del'], 'Delete the selected model']]],
 ];
 const RANGE = new Set(['1', 'F1', 'Shift + 1']);
 
 export function createHelp(sh: Shell) {
   const page = h('div', { class: 'help-page', 'data-air': 'scroll' });
-  const tabs = segmented<Tab>('Help topic', [{ value: 'workspace', label: 'Workspace' }, { value: 'instruments', label: 'Instruments' }, { value: 'loops', label: 'Loops and moves' }, { value: 'keys', label: 'Keyboard' }], t => show(t));
+  const tabs = segmented<Tab>('Help topic', [{ value: 'workspace', label: 'Workspace' }, { value: 'instruments', label: 'Instruments' }, { value: 'loops', label: 'Loops and moves' }, { value: 'keys', label: 'Mouse and keyboard' }], t => show(t));
   const el = h('div', { class: 'screen help', role: 'dialog', 'aria-label': 'Gestures and shortcuts' }, h('div', { class: 'help-box panel' },
-    h('header', {}, h('h2', {}, 'Help'), tabs.el, button({ icon: 'close', title: 'Close (Esc)', onclick: () => sh.toggleHelp(false) })), page));
+    h('header', {}, h('h2', {}, 'Help'), tabs.el, h('div', { class: 'tools' }, button({ label: '3D calibration', class: 'small', title: 'Set up the depth effect of your head, in half a minute (C)', onclick: () => sh.calibrate3d() }), button({ label: 'Gesture check', class: 'small', title: 'A guided test of the gestures, a little over a minute', onclick: () => sh.check() }), button({ icon: 'close', title: 'Close (Esc)', onclick: () => sh.toggleHelp(false) }))), page));
   function show(t: Tab) {
     tabs.set(t);
     page.className = `help-page t-${t}`;
@@ -62,5 +62,6 @@ export function createHelp(sh: Shell) {
     page.scrollTop = 0;
     sh.layoutChanged();
   }
-  return { el, show: (m: ModeName) => show(m === 'music' ? 'instruments' : 'workspace') };
+  /** With the mouse, hand pictures are no help. */
+  return { el, show: (m: ModeName, mouse = false) => show(mouse ? 'keys' : m === 'music' ? 'instruments' : 'workspace') };
 }

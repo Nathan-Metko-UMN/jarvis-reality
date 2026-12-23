@@ -1,5 +1,6 @@
 import type { FrameContext, Settings } from '../core/types';
 import { clamp } from '../core/math';
+import { saveFile } from '../core/save';
 import { bindGesture } from './airdom';
 import { button } from './controls';
 import { h, setAttr, setClass, setText } from './dom';
@@ -45,20 +46,20 @@ export function createTransportBar(sh: Shell, startGroove: () => void, openSound
     bpm.animate([{ color: '#35e0ff' }, {}], 250);
   }
   let recStart = 0, saving = false;
+  /** A take that could not be written: kept until it is safe. */
+  let unsaved: Blob | null = null;
   async function record() {
     if (saving) return;
-    if (!audio.capturing) {
+    if (!audio.capturing && !unsaved) {
       if (!audio.ready) await audio.start().catch(() => {});
       audio.startCapture(); recStart = performance.now(); return;
     }
     saving = true;
     try {
-      const blob = await audio.stopCapture(), url = URL.createObjectURL(blob), name = stampedName(new Date());
-      const a = h('a', { href: url, download: name });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-      sh.toast(`Saved ${name}`, 'success');
-    } catch (e) { sh.toast(`The recording could not be saved. ${(e as Error)?.message ?? ''}`, 'error'); }
+      unsaved = audio.capturing ? await audio.stopCapture() : unsaved;
+      sh.toast(`Recording saved to ${await saveFile(unsaved!, stampedName(new Date()))}`, 'success');
+      unsaved = null;
+    } catch (e) { sh.toast(`The recording could not be saved, but it is not lost. Press "Save again". ${(e as Error)?.message ?? ''}`, 'error'); }
     saving = false;
   }
 
@@ -76,7 +77,7 @@ export function createTransportBar(sh: Shell, startGroove: () => void, openSound
       setText(bars.lastElementChild!, looper.bars === 1 ? '1 bar' : `${looper.bars} bars`);
       const on = audio.capturing, sec = Math.floor((performance.now() - recStart) / 1000);
       setClass(rec, 'live', on);
-      setText(rec.lastElementChild!, on ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : 'Record');
+      setText(rec.lastElementChild!, on ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : saving ? 'Saving' : unsaved ? 'Save again' : 'Record');
     },
   };
 }

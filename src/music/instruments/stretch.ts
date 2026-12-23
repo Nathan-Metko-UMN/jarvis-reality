@@ -17,7 +17,7 @@ export class StretchInstrument implements Instrument {
   private readonly ends = [new End(), new End()] as const;
   private readonly p: StretchParams = { freq: 220, level: 0, tension: 0, brightness: 0.5, fm: 0, vibrato: 0, unison: 0, pan: 0 };
   private midi = 57; private bend = 0; private twist0 = 0; private twist = 0; private both = false; private fingers = 0;
-  private alpha = 0; private amp = 0; private flash = 0; private clock = 0;
+  private alpha = 0; private amp = 0; private flash = 0; private clock = 0; private hush = 1;
   private readonly note = new Label(noteName); private readonly hz = new Label(v => `${v} Hz`);
   private readonly bright = new Label(v => `Bright ${v}%`); private readonly metal = new Label(v => `Metal ${v}%`); private readonly tones = new Label(v => `Overtones ${v}`);
   private readonly q = v3(); private readonly mix: [number, number, number] = [0, 0, 0];
@@ -29,7 +29,7 @@ export class StretchInstrument implements Instrument {
     this.playing = false; this.bend = this.twist = 0;
     audio.stretch(null);
   }
-  readout(): string { return this.playing ? `${this.note.text}  ·  ${this.hz.text}` : ''; }
+  readout(): string { return this.playing ? this.hz.text : ''; }
 
   update(f: MusicFrame): void {
     for (let i = 0; i < 2; i++) {
@@ -37,8 +37,8 @@ export class StretchInstrument implements Instrument {
       if (h.gripStart) {
         // Joining a note that already sounds glides over; a fresh note starts exactly at the hand.
         e.ease = this.playing ? 0 : 1; e.mode = 'hand';
-        if (!this.playing) { e.s.x = h.px; e.s.y = h.py; }
-        if (o.mode === 'free') { o.mode = 'pinned'; o.s.x = ANCHOR[1 - i].x; o.s.y = h.py; o.z = h.z; }
+        if (!this.playing) { e.s.x = h.gx; e.s.y = h.gy; this.hush = 1; }
+        if (o.mode === 'free') { o.mode = 'pinned'; o.s.x = ANCHOR[1 - i].x; o.s.y = h.gy; o.z = h.gz; }
         this.playing = true;
       } else if (e.mode === 'hand' && !h.grip) {
         if (o.mode === 'hand') e.mode = 'pinned';
@@ -52,17 +52,19 @@ export class StretchInstrument implements Instrument {
 
   private play(f: MusicFrame): void {
     const { ends: [a, b], p } = this, { key, scale, pitchSnap } = f.ctx.settings;
-    let z = 0, held = 0, open = 0;
+    let z = 0, held = 0, open = 0, leaving = 0;
     for (let i = 0; i < 2; i++) {
       const e = this.ends[i], h = f.hands[i];
       if (e.mode !== 'hand') continue;
       e.ease = Math.min(1, e.ease + f.dt / 0.18);
       const k = e.ease >= 1 ? 1 : damp(lerp(10, 70, e.ease), f.dt);
-      e.s.x += (h.px - e.s.x) * k; e.s.y += (h.py - e.s.y) * k; e.z = h.z;
-      z += h.z; held++;
+      e.s.x += (h.gx - e.s.x) * k; e.s.y += (h.gy - e.s.y) * k; e.z = h.gz;
+      z += h.gz; held++; if (h.opening) leaving++;
       for (let n = 2; n < 5; n++) open += fingerOpen(h.curl[n]);
     }
     if (!held) return;
+    // The release is reported a moment after the fingers begin to open: fade from there, on the note that was held.
+    this.hush += ((leaving === held ? 0 : 1) - this.hush) * damp(leaving === held ? 9 : 25, f.dt);
     const two = held === 2, dist = stageDistance(a.s.x, a.s.y, b.s.x, b.s.y, f.s);
     // Roll is measured from where it was at the grab, and re-zeroed without a jump when a hand joins or leaves.
     const rel = two ? wrapAngle(f.R.roll - f.L.roll) : (a.mode === 'hand' ? f.L : f.R).roll;
@@ -75,7 +77,7 @@ export class StretchInstrument implements Instrument {
     this.midi = softSnap(stretchMidi(dist, key), key, scale, pitchSnap);
     p.freq = midiToHz(this.midi + this.bend);
     p.tension = invLerp(STRETCH_MIN, STRETCH_MAX, dist);
-    p.level = 0.38 + 0.62 * pushAmount(z / held);
+    p.level = (0.38 + 0.62 * pushAmount(z / held, f.ctx.view)) * this.hush;
     this.fingers = open; p.unison = open / (held * 3); p.vibrato = p.unison * 0.35;
     p.brightness = clamp(invLerp(-0.55, 0.75, (a.s.y + b.s.y) / 2) * 0.85 + p.unison * 0.15);
     p.fm = deadzone(Math.abs(this.twist), 0.22, 1.15);

@@ -1,6 +1,6 @@
 import type { BufferAttribute } from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { creaseNormals, featureEdges, shells, type EdgeInput, type EdgeOutput } from './geometry';
+import { creaseNormals, featureEdges, shareCorners, shells, type Corners, type EdgeInput, type EdgeOutput } from './geometry';
 
 export interface StlResult { position: Float32Array; normal: Float32Array; color: Float32Array | null }
 export interface ShellResult { ofTriangle: Uint32Array; count: number }
@@ -9,6 +9,7 @@ export interface JobMap {
   edges: { input: EdgeInput; output: EdgeOutput };
   stl: { input: { data: ArrayBuffer }; output: StlResult };
   crease: { input: { position: Float32Array }; output: { normal: Float32Array } };
+  share: { input: Corners; output: { index: Uint32Array; arrays: Float32Array[] } };
   shells: { input: { position: Float32Array; index: Uint32Array | null }; output: ShellResult };
 }
 export type JobName = keyof JobMap;
@@ -32,6 +33,10 @@ export function runJob(job: Job): { result: unknown; transfer: Transferable[] } 
     case 'crease': {
       const normal = creaseNormals(job.position);
       return { result: { normal }, transfer: [normal.buffer] };
+    }
+    case 'share': {
+      const r = shareCorners(job);
+      return { result: r, transfer: [r.index.buffer, ...r.arrays.map((a) => a.buffer)] };
     }
     case 'shells': {
       const r = shells(job.position, job.index);

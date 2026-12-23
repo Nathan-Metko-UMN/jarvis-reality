@@ -1,6 +1,7 @@
-export const ACCEPT = '.glb,.gltf,.bin,.obj,.mtl,.stl,.step,.stp,.iges,.igs,.png,.jpg,.jpeg,.webp';
-const EXT = new Set(ACCEPT.split(','));
-const MODEL = new Set(['.glb', '.gltf', '.obj', '.stl', '.step', '.stp', '.iges', '.igs']);
+export const ACCEPT = '.glb,.gltf,.bin,.obj,.mtl,.stl,.step,.stp,.p21,.iges,.igs,.png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.tga,.ktx2,.svg';
+/** Not offered, but a model may refer to them, and then the loader should be the one to complain. */
+const EXT = new Set([...ACCEPT.split(','), '.dds', '.tif', '.tiff']);
+const MODEL = new Set(['.glb', '.gltf', '.obj', '.stl', '.step', '.stp', '.p21', '.iges', '.igs']);
 const ext = (n: string) => n.slice(n.lastIndexOf('.')).toLowerCase();
 
 /** Keeps what the loader understands; `models` counts the files that are models by themselves. */

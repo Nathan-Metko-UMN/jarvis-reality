@@ -2,7 +2,7 @@ import type { AudioEngine, GrainParams } from '../../core/types';
 import { clamp, damp, lerp, smoothstep } from '../../core/math';
 import { type Instrument, type MusicFrame, v3 } from '../instrument';
 import { TimeHold } from '../machines';
-import { deadzone, fromStage, grainSize, timePitch, timeSpeed, toPx } from '../mapping';
+import { AT_HAND, deadzone, fromStage, grainSize, timePitch, timeSpeed, toPx } from '../mapping';
 import { AMBER, CYAN, ICE, type Pt, ROW, WHITE } from '../paint';
 
 const REST = [{ x: -0.62, y: 0 }, { x: 0.62, y: 0 }] as const, BARS = 2, ROW_PEAKS = 0;
@@ -15,12 +15,12 @@ export class TimeInstrument implements Instrument {
   private readonly target = new Float32Array(ROW);
   private readonly ends: readonly [Pt, Pt] = [{ x: 0, y: 0 }, { x: 0, y: 0 }]; private readonly q = v3(); private readonly t: Pt = { x: 0, y: 0 };
   private token = 0; private ready = false; private seconds = 4; private offset = 0; private lastPos = 0.5; private head = 0.5;
-  private alpha = 0; private thin = 1; private speedText = ''; private pitchText = ''; private key = '';
+  private alpha = 0; private thin = 1; private speedText = ''; private pitchText = ''; private key = NaN;
 
   get armsFree(): boolean { return !this.playing; }
   enter(): void {}
   release(audio: AudioEngine): void { this.playing = this.ready = false; this.token++; this.hold.reset(); audio.grain(null); }
-  readout(): string { return this.playing ? `${this.speedText}${this.pitchText ? `  ·  ${this.pitchText}` : ''}` : ''; }
+  readout(): string { return this.playing ? AT_HAND : ''; }
 
   update(f: MusicFrame): void {
     const { L, R, dt, audio } = f, h = this.hold, p = this.p, set = f.ctx.settings;
@@ -39,7 +39,7 @@ export class TimeInstrument implements Instrument {
       this.offset = this.offset * Math.exp(-14 * Math.abs(p.position - this.lastPos)) + (p.speed * dt) / this.seconds;
       this.offset -= Math.round(this.offset); this.lastPos = p.position;
       this.head = (((p.position + this.offset) % 1) + 1) % 1;
-      const key = `${p.speed.toFixed(2)}|${p.pitch.toFixed(1)}`;
+      const key = Math.round(p.speed * 100) * 1000 + Math.round(p.pitch * 10) + (p.speed === 1 ? 0.5 : 0);
       if (key !== this.key) {
         this.key = key;
         const st = Math.round(p.pitch * 10) / 10;

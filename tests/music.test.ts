@@ -64,6 +64,15 @@ describe('mapping', () => {
   it('arm lift ignores bent arms at playing height', () => { expect(M.armLift(0.9, 0.35)).toBe(0); expect(M.armLift(0.9, 0.95)).toBeCloseTo(0.9); expect(M.armLift(-0.6, 0.2)).toBe(-0.6); });
 });
 
+describe('pushing toward the screen', () => {
+  it('is louder in both views, though the mirrored picture has its depth the other way round', () => {
+    for (const [view, dir] of [['room', -1], ['ar', 1]] as const) {
+      const near = M.pushAmount(-2.5 + dir * 2, view), rest = M.pushAmount(-2.5, view), back = M.pushAmount(-2.5 - dir * 2, view);
+      expect(near).toBeGreaterThan(0.9); expect(back).toBeLessThan(0.1); expect(rest).toBeGreaterThan(0.45); expect(rest).toBeLessThan(0.7);
+    }
+  });
+});
+
 describe('HandInput', () => {
   const run = (h: HandInput, raw: HandState, sec: number, cap = false) => { let start = 0, end = 0; for (let t = 0; t < sec; t += DT) { h.update(raw, cap, DT, S); if (h.gripStart) start++; if (h.gripEnd) end++; } return { start, end }; };
   it('grabs and releases with single edges', () => {
@@ -110,7 +119,7 @@ describe('arm FX', () => {
     expect(run(m, 4, () => [0.9, 0.85])).toEqual(['build']); expect(m.build).toBeGreaterThan(0.4);
     expect(run(m, 0.5, t => { const v = 0.9 - t * 5; return [v, v]; })).toEqual(['drop']); expect(m.state).toBe('idle');
   });
-  it('slow lowering cancels without a drop', () => { const m = new ArmFxMachine(); run(m, 3, () => [0.9, 0.9]); expect(run(m, 3, t => [0.9 - t * 0.5, 0.9 - t * 0.5])).toEqual(['cancel']); });
+  it('slow lowering cancels without a drop', () => { const m = new ArmFxMachine(); run(m, 3, () => [0.9, 0.9]); expect(run(m, 3, t => [0.9 - t * 0.3, 0.9 - t * 0.3])).toEqual(['cancel']); });
   it('hands leaving through the top keep building, and dropping back in still drops', () => {
     const m = new ArmFxMachine(); run(m, 1.5, () => [0.9, 0.9]); expect(run(m, 2, () => [null, null])).toEqual([]); expect(run(m, 0.1, () => [-0.2, -0.3])).toEqual(['drop']);
   });
@@ -136,9 +145,22 @@ describe('chords and voice', () => {
     const f = (s: string) => handShape([...s].map(c => c === '1') as HandState['extended']);
     expect(['00000', '01000', '01100', '01110', '01111', '11111'].map(f)).toEqual([0, 1, 2, 3, 4, 5]); expect(new Set(['01001', '00001'].map(f)).size).toBe(2);
   });
-  it('a shape has to hold for 80 ms', () => {
-    const l = new ShapeLatch(), run = (n: number, s: number) => { for (let i = 0; i < n; i++) l.update(DT, s); return l.shape; };
-    expect(run(3, 2)).toBe(0); expect(run(4, 2)).toBe(2); expect(run(3, 4)).toBe(2); expect(run(2, 2)).toBe(2); expect(run(3, 4)).toBe(2); expect(run(8, 4)).toBe(4);
+  const fingers = (n: number, up = 0.1, down = 0.85) => [0.8, ...[1, 2, 3, 4].map(k => (n >= k ? up : down))];
+  it('a shape counts once the fingers have arrived, and nothing on the way does', () => {
+    const l = new ShapeLatch(), run = (n: number, s: number) => { for (let i = 0; i < n; i++) l.update(DT, fingers(s), false); return l.shape; };
+    expect(run(2, 2)).toBe(0); expect(run(4, 2)).toBe(2); expect(run(2, 4)).toBe(2); expect(run(2, 2)).toBe(2); expect(run(2, 4)).toBe(2); expect(run(8, 4)).toBe(4);
+    for (const [from, to] of [[1, 4], [4, 1], [4, 2], [1, 3]]) for (const sec of [0.15, 0.3, 0.6]) { // one finger after the other
+      const m = new ShapeLatch(), seen = new Set<number>(), a = fingers(from), b = fingers(to); for (let t = 0; t < 0.3; t += DT) m.update(DT, a, false);
+      for (let t = 0; t < sec + 0.3; t += DT) { m.update(DT, a.map((v, i) => v + (b[i] - v) * Math.min(1, Math.max(0, (t / sec - i * 0.1) / 0.6))), false); seen.add(m.shape); }
+      expect([...seen]).toEqual([from, to]);
+    }
+  });
+  it('shapes work with bent and loosely folded fingers, and trembling ones do not flicker', () => {
+    for (const [up, down] of [[0.1, 0.9], [0.25, 0.6], [0.05, 0.5]]) for (let n = 1; n <= 4; n++) {
+      const l = new ShapeLatch(); let changes = 0; for (let i = 0; i < 600; i++) if (l.update(DT, fingers(n, up, down).map((v, k) => v + 0.05 * Math.sin(i * 0.7 + k * 2)), false)) changes++;
+      expect([l.shape, changes]).toEqual([n, 1]);
+    }
+    const l = new ShapeLatch(); for (let i = 0; i < 60; i++) l.update(DT, [0.3, 0.6, 0.62, 0.6, 0.65], false); expect(l.shape).toBe(0); // a resting hand is no chord
   });
   it('steps do not chatter on an edge', () => {
     const s = new Stepper(M.PITCH_EDGES, 3); let n = 0; for (let i = 0; i < 200; i++) { const was = s.step; if (s.update(0.4 + 0.03 * Math.sin(i)) !== was) n++; } expect(n).toBeLessThanOrEqual(1);
@@ -153,11 +175,11 @@ describe('chords and voice', () => {
 
 describe('other machines', () => {
   it('instrument sign: held = one switch, flicker tolerated, re-arms', () => {
-    const g = new SwitchGesture(), run = (sec: number, f: (i: number) => string, speed = 0, ok = true) => { let n = 0; for (let i = 0; i * DT < sec; i++) n += Math.abs(g.update(DT, f(i), speed, ok)); return n; };
+    const dir = { rock: 1, phone: -1 } as Record<string, 1 | -1>, g = new SwitchGesture(), run = (sec: number, f: (i: number) => string, speed = 0, ok = true) => { let n = 0; for (let i = 0; i * DT < sec; i++) n += Math.abs(g.update(DT, dir[f(i)] ?? 0, 0.5 + i * DT * speed + 0.002 * Math.sin(i * 0.9), 0.3, ok)); return n; };
     expect(run(0.7, () => 'rock')).toBe(0); expect(run(0.5, () => 'none')).toBe(0);
     expect(run(2, i => (i % 12 === 5 ? 'none' : 'rock'))).toBe(1);
     run(0.5, () => 'open'); expect(run(2, () => 'phone')).toBe(1); expect(g.dir).toBe(-1);
-    run(0.5, () => 'open'); expect(run(2, () => 'rock', 9)).toBe(0); expect(run(2, () => 'rock', 0, false)).toBe(0);
+    run(0.5, () => 'open'); expect(run(2, () => 'rock', 0.1)).toBe(0); expect(run(2, () => 'rock', 0, false)).toBe(0);
   });
   it('clap: fast meeting, also when occluded; slow closing is not a clap', () => {
     const run = (speed: number, vanishAt: number) => { const c = new ClapDetector(); let n = 0; for (let d = 0.6, i = 0; i < 200; i++) { d = Math.max(0.08, d - speed * DT); if (c.update(DT, d > vanishAt, d)) n++; } return n; };

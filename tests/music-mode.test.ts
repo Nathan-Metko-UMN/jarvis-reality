@@ -71,10 +71,10 @@ describe('strings', () => {
   it('is the default, greets with five strings, and one fast swipe plays the right three in order', async () => {
     const m = new Rig('strings'); expect(m.music.instrument).toBe('strings');
     await r.run(0.8, null, null); expect(r.audio.count('pluck')).toBe(0);
-    await r.run(0.2, null, P(0.62, 0.9)); await r.run(0.2, null, t => P(0.62, 0.9 - t * 9)); // 1.8 stage units in 0.2 s
+    await r.run(0.2, null, P(0.51, 0.9)); await r.run(0.2, null, t => P(0.51, 0.9 - t * 9)); // 1.8 stage units in 0.2 s
     const p = plucks(); expect(p.length).toBe(3); expect(p.map(x => Math.round(midi(x.freq)))).toEqual([64, 60, 57]);
     for (const x of p) { expect(x.velocity).toBeGreaterThan(0.9); expect(x.position).toBeLessThan(0.3); }
-    expect(p[0].tone).toBeGreaterThan(p[2].tone); expect(r.music.readout()).toBe('A3');
+    expect(p[0].tone).toBeGreaterThan(p[2].tone); expect(r.music.readout().trim()).toBe(''); expect(r.music.readout()).toBeTruthy(); // in use, but the note stands at the string
   });
   it('one frame can jump across every string and still strums them in order', async () => {
     await r.run(0.4, null, P(0.62, 0.95)); r.forget(); await r.run(DT, null, P(0.62, -0.5)); await r.run(0.1, null, P(0.62, -0.5));
@@ -89,8 +89,13 @@ describe('strings', () => {
   });
   it('hands that only touch the air leave nothing, and hands far apart do not make a string', async () => {
     r.music.loadTuning(0); await r.run(0.5, P(-0.02, 0), P(0.02, 0)); await r.run(0.3, L(-0.02), L(0.02)); await r.run(0.3, null, null);
-    await r.run(0.3, P(-0.6, 0), P(0.6, 0)); await r.run(0.5, L(-0.6), L(0.6)); await r.run(0.3, null, null);
+    await r.run(2, P(-0.6, 0), P(0.6, 0)); await r.run(0.5, L(-0.6), L(0.6)); await r.run(0.8, null, null);
     await r.run(0.2, null, P(0, 0.5)); r.forget(); await r.run(0.2, null, t => P(0, 0.5 - t * 6)); expect(plucks()).toEqual([]);
+  });
+  it('a hand that was hidden behind the other one still gets its string once it is seen', async () => {
+    r.music.loadTuning(0); await r.run(0.8, null, null); await r.run(1, P(-0.05, 0), null); await r.run(0.4, L(-0.1), null); await r.run(0.5, L(-0.3), L(0.3)); r.forget(); await r.run(0.3, null, null); await r.run(0.4, null, null);
+    expect(plucks().length).toBe(1);
+    await r.run(0.4, null, P(0, 0.5)); r.forget(); await r.run(0.3, null, t => P(0, 0.5 - t * 4)); expect(plucks().length).toBe(1);
   });
   it('never more than ten', async () => {
     r.music.loadTuning(4); await r.run(0.5, null, null); // eight upright strings
@@ -127,6 +132,9 @@ describe('strings', () => {
   it('tracking loss does not strum: a hand that comes back elsewhere glides over silently', async () => {
     await one(); await r.run(0.3, null, P(0, 0.5)); r.forget(); await r.run(0.2, null, null); await r.run(0.4, null, P(0, -0.5)); expect(plucks()).toEqual([]);
   });
+  it('a stroke goes on through a short dropout and still plays the string it passed unseen', async () => {
+    await one(); await r.run(0.3, null, P(0, 0.6)); r.forget(); await r.run(0.1, null, t => P(0, 0.6 - t * 4)); await r.run(0.25, null, null); await r.run(0.4, null, t => P(0, -0.3 - Math.min(0.2, t))); expect(plucks().length).toBe(1);
+  });
   it('strings follow a new key, except the tuning that is meant to stay', async () => {
     const all = async (t: number) => { r.music.loadTuning(t); await r.run(0.4, null, null); r.settings.key = 2; r.settings.scale = 'major'; await r.run(0.3, null, P(0.55, 0.97)); r.forget(); await r.run(0.3, null, y => P(0.55, 0.97 - y * 6)); await r.run(0.4, null, null); return plucks().map(p => Math.round(midi(p.freq))); };
     for (const m of await all(1)) expect([2, 4, 6, 7, 9, 11, 1]).toContain(m % 12);
@@ -138,7 +146,7 @@ describe('strings', () => {
       const s = layout(i, 9, 'minor'); expect(s.length).toBeGreaterThanOrEqual(5); expect(s.length).toBeLessThanOrEqual(8);
       for (const h of s) for (let u = 0; u <= 1; u += 0.05) {
         const x = h.ax + (h.bx - h.ax) * u, y = h.ay + (h.by - h.ay) * u;
-        expect(Math.abs(x)).toBeLessThan(0.95); expect(y).toBeLessThan(0.85); expect(y).toBeGreaterThan(-0.6); expect((x / 0.24) ** 2 + ((y - 0.25) / 0.5) ** 2).toBeGreaterThan(1);
+        expect(x).toBeGreaterThan(-0.72); expect(x).toBeLessThan(0.74); /* the columns of the interface */ expect(y).toBeLessThan(0.85); expect(y).toBeGreaterThan(-0.6); expect((x / 0.24) ** 2 + ((y - 0.25) / 0.5) ** 2).toBeGreaterThan(1);
       }
     }
     await r.run(0.5, null, null); r.music.clearStrings(); await r.run(0.5, null, P(0.62, 0.95)); r.forget(); await r.run(0.2, null, t => P(0.62, 0.95 - t * 8)); expect(plucks()).toEqual([]);
@@ -149,12 +157,12 @@ describe('chords', () => {
   const chord = (r: Rig, s: Side) => r.audio.last.chord[s];
   it('both hands sound together, an octave apart in register; a fist is silence', async () => {
     const r = new Rig('chords'); r.settings.scale = 'minor'; await r.run(0.4, up(1, -0.5), up(1, 0.5));
-    const l = chord(r, 'left')!, h = chord(r, 'right')!; expect(l.notes[0] % 12).toBe(9); expect(Math.min(...h.notes)).toBeGreaterThan(Math.min(...l.notes) + 9); expect(r.music.readout()).toContain('A minor');
+    const l = chord(r, 'left')!, h = chord(r, 'right')!; expect(l.notes[0] % 12).toBe(9); expect(Math.min(...h.notes)).toBeGreaterThan(Math.min(...l.notes) + 9); expect(r.music.readout()).toBe(' ');
     await r.run(0.4, up(1, -0.5), { x: 0.5, y: 0, fist: true }); expect(chord(r, 'right')).toBeNull(); expect(chord(r, 'left')).not.toBeNull();
   });
   it('five shapes, five chords; height is volume; a flicker of one frame changes nothing', async () => {
     const r = new Rig('chords'); r.settings.scale = 'minor'; const got = new Set<string>();
-    for (let n = 1; n <= 5; n++) { await r.run(0.3, null, up(n, 0.5)); got.add(chord(r, 'right')!.notes.join()); } expect(got.size).toBe(5);
+    for (let n = 1; n <= 5; n++) { await r.run(0.5, null, up(n, 0.5)); got.add(chord(r, 'right')!.notes.join()); } expect(got.size).toBe(5);
     r.forget(); await r.run(0.6, null, t => up(Math.round(t / DT) % 9 === 4 ? 3 : 5, 0.5)); expect(new Set(r.args('chord').map(a => (a[1] as ChordParams | null)?.notes.join())).size).toBe(1);
     const low = chord(r, 'right')!.level; await r.run(0.3, null, up(5, 0.5, 0.6)); expect(chord(r, 'right')!.level).toBeGreaterThan(low + 0.2);
   });
@@ -181,6 +189,21 @@ describe('voice', () => {
     r.forget(); r.music.enter(); await r.run(0.1, null, null); r.music.dispose(); expect(mic(r)).toEqual(['voice.start', 'voice.stop']);
     const s = new Rig('voice'); await s.run(0.1, null, null); await s.run(0.4, null, REST.right); await s.run(1.3, null, { x: 0.4, y: 0.1, gesture: 'rock', curl: [1, 0, 1, 1, 0] }); expect(s.music.instrument).toBe('time'); expect(s.audio.voice.state).toBe('off');
   });
+  it('asks again after a refusal, when Voice is picked once more and when a microphone is plugged in', async () => {
+    const media = new EventTarget(), had = Object.getOwnPropertyDescriptor(globalThis, 'navigator'); Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: media }, configurable: true });
+    try {
+      const r = new Rig('voice'), plug = () => media.dispatchEvent(new Event('devicechange')), starts = () => r.audio.count('voice.start'); let state = 'on';
+      Object.defineProperty(r.audio.voice, 'state', { get: () => state, configurable: true });
+      await r.run(0.1, null, null); expect(starts()).toBe(1); r.music.retryMicrophone(); plug(); await r.run(0.1, null, null); expect(starts()).toBe(1); // it works: leave it alone
+      for (const s of ['denied', 'no-mic', 'error']) { state = s; await r.run(0.5, null, null); const n = starts(); r.music.retryMicrophone(); await r.run(0.1, null, null); expect(starts(), s).toBe(n + 1); }
+      let n = starts(); r.music.instrument = 'voice'; await r.run(0.1, null, null); expect(starts()).toBe(++n);
+      state = 'denied'; plug(); await r.run(0.1, null, null); expect(starts()).toBe(n); // Windows says no: another device changes nothing
+      state = 'no-mic'; plug(); await r.run(0.1, null, null); expect(starts()).toBe(++n);
+      r.music.instrument = 'time'; plug(); r.music.retryMicrophone(); await r.run(0.1, null, null); expect(starts()).toBe(n);
+      r.music.instrument = 'voice'; await r.run(0.1, null, null); n = starts(); r.music.exit(); plug(); expect(starts()).toBe(n);
+      r.music.enter(); r.music.dispose(); n = starts(); plug(); expect(starts()).toBe(n);
+    } finally { if (had) Object.defineProperty(globalThis, 'navigator', had); else delete (globalThis as { navigator?: unknown }).navigator; }
+  });
   it('never opens it while the mode is not on screen, and closes one that opens too late', async () => {
     const r = new Rig('stretch'); r.music.exit(); r.music.instrument = 'voice'; await r.run(0.2, null, null); expect(mic(r)).toEqual([]);
     let ready = () => {}; r.audio.voice.start = () => new Promise<void>(ok => { ready = () => { r.audio.mic.state = 'on'; ok(); }; });
@@ -200,7 +223,7 @@ describe('voice', () => {
     const r = new Rig('voice'); r.settings.scale = 'minor'; r.audio.mic.pitch = 57;
     await r.run(0.6, { x: -0.3, y: 0.8 }, null); expect(v(r).harmonies).toEqual([3, 7, 12]); expect(v(r).pitch).toBe(0); expect(v(r).delay).toBe(0);
     r.audio.mic.pitch = 60; await r.run(0.2, { x: -0.3, y: 0.2 }, null); expect(v(r).harmonies).toEqual([4]); // the third above C is E: always inside the key
-    await r.run(0.6, null, { x: 0.3, y: 0.65 }); expect(v(r).pitch).toBe(7); await r.run(0.4, null, { x: 0.3, y: -0.5 }); expect(v(r).pitch).toBe(-5);
+    await r.run(0.6, null, { x: 0.3, y: 0.65 }); expect(v(r).pitch).toBe(7); await r.run(0.2, null, { x: 0.3, y: -0.5 }); expect(v(r).pitch).toBe(7); await r.run(0.4, null, { x: 0.3, y: -0.5 }); expect(v(r).pitch).toBe(-5);
     await r.run(0.8, null, { x: 0.3, y: 0, curl: [0.9, 0.9, 0.9, 0.9, 0.9] }); expect(v(r).vocoder).toBeGreaterThan(0.9); expect(v(r).carrier.length).toBeGreaterThan(2);
     await r.run(0.8, null, { x: 0.3, y: 0, roll: 1 }); expect(Math.abs(v(r).formant)).toBeGreaterThan(0.5);
   });
@@ -296,6 +319,14 @@ describe('beat', () => {
     }
     expect(got).toEqual(['kick', 'snare', 'hat', 'clap', 'tom', 'rim', 'openHat', 'crash']);
   });
+  it('a quick tap counts although the tracker never calls it a pinch; a hand that only half closes does not', async () => {
+    const r = new Rig('beat'), at: Pose = { ...REST.right, x: 0.42 }, rig = r as unknown as { pose(h: HandState, p: Pose | null): void }, pose = rig.pose.bind(r); let snare = 0;
+    rig.pose = (h, p) => { pose(h, p); if (p) h.pinch[1].strength = snare; };
+    await r.run(0.4, null, at); r.forget();
+    for (let n = 0; n < 3; n++) { await r.run(0.15, null, t => { snare = Math.min(0.7, t * 9); return at; }); await r.run(0.15, null, t => { snare = Math.max(0, 0.7 - t * 9); return at; }); }
+    expect(r.args('hit').map(a => a[0])).toEqual(['snare', 'snare', 'snare']);
+    r.forget(); await r.run(1, null, t => { snare = t * 0.75; return at; }); expect(r.args('hit')).toEqual([]);
+  });
   it('left open palm dials the groove; the beat keeps running after switching', async () => {
     const r = new Rig('beat'); await r.run(0.3, REST.left, null); await r.run(1, { x: -0.5, y: 0.5, gesture: 'four' }, null);
     expect(r.audio.count('generate')).toBeGreaterThan(0); expect(r.audio.drums.playing).toBe(true);
@@ -320,7 +351,7 @@ describe('arms and signs', () => {
   });
   it('rock = next, phone = previous, and both notify', async () => {
     const r = new Rig('time'), seen: string[] = []; r.music.onInstrument(i => seen.push(i));
-    const sign = (gesture: HandState['gesture']): Pose => ({ x: 0.4, y: 0.1, gesture, curl: [1, 0, 1, 1, 0] });
+    const sign = (gesture: HandState['gesture']): Pose => ({ x: 0.4, y: 0.1, gesture, curl: gesture === 'phone' ? [0, 1, 1, 1, 0] : [1, 0, 1, 1, 0] });
     await r.run(0.4, null, REST.right); await r.run(1.3, null, sign('rock')); expect(r.music.instrument).toBe('beat');
     await r.run(0.6, null, REST.right); await r.run(1.3, null, sign('phone')); expect(r.music.instrument).toBe('time'); expect(seen).toEqual(['beat', 'time']);
   });

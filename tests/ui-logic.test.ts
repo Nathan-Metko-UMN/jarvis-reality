@@ -18,7 +18,8 @@ describe('shortcuts', () => {
   });
   it('maps the rest', () => {
     const d = (e: KeyLike, c: KeyContext) => mapKey(e, c)?.do;
-    expect(d(key('Space', ' '), music)).toBe('playStop'); expect(d(key('Space', ' '), ws)).toBe('nothing');
+    expect(d(key('Space', ' '), music)).toBe('playStop'); expect(d(key('Space', ' '), ws)).toBe('playStop');
+    for (const [k, to] of [['KeyL', 'log'], ['KeyP', 'perf']]) { expect(d(key(k), ws)).toBe(to); expect(d(key(k), music)).toBe(to); }
     expect(d(key('KeyT', 't'), music)).toBe('tap'); expect(d(key('Tab'), ws)).toBe('switchMode');
     expect(d(key('KeyR', 'r'), ws)).toBe('recenter'); expect(d(key('KeyH', 'h'), ws)).toBe('help'); expect(d(key('KeyV', 'v'), music)).toBe('camera');
     expect(d(key('F11'), ws)).toBe('fullscreen'); expect(d(key('KeyF', 'f'), ws)).toBe('fullscreen');
@@ -50,5 +51,6 @@ describe('small maths', () => {
   it('names recordings and sorts files', () => {
     expect(stampedName(new Date(2026, 0, 5, 9, 3, 7))).toBe('jarvis-reality_2026-01-05_09-03-07.wav');
     expect(sortFiles([{ name: 'A.STEP' }, { name: 'a.mtl' }, { name: 'x.txt' }])).toMatchObject({ models: 1, skipped: 1 });
+    expect(sortFiles([{ name: 'a.gltf' }, { name: 'skin.avif' }, { name: 'env.dds' }, { name: 'part.P21' }])).toMatchObject({ models: 2, skipped: 0 });
   });
 });

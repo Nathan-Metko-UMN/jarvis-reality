@@ -28,7 +28,7 @@ let status: TrackerStatus = { kind: 'idle' };
 const tracker: Tracker = {
   get status() { return status; }, frame, video: null, start: async () => {}, stop() {}, update() {}, configure() {}, onStatus: () => () => {},
   listCameras: async () => [{ id: 'a', label: 'Integrated Camera (04f2:b7e8)' }, { id: 'b', label: 'Logitech BRIO' }],
-  recenter: () => say('recenter'),
+  view: 'room', recenter: () => say('recenter'),
 };
 
 const track = (state: LoopTrackInfo['state'], bars: number, volume: number, progress: number, s: number): LoopTrackInfo =>
@@ -43,13 +43,13 @@ const drums = {
   clear() { pattern.forEach(p => p.fill(0)); say('drums.clear'); },
 };
 const analysis = { bands: new Float32Array(64), waveform: new Float32Array(512), level: .4, bass: .4, mid: .3, treble: .2, beatPhase: 0, barPhase: 0, beat: false };
-const transport = { running: false, bpm: 100, nextBeat: () => 0, nextBar: () => 0, nextSixteenth: () => 0, positionBars: () => clock / 2.4, start() { this.running = true; say('transport.start'); }, stop() { this.running = false; }, onStep: () => () => {} };
+const transport = { running: false, bpm: 100, nextBeat: () => 0, nextBar: () => 0, nextSixteenth: () => 0, positionBars: () => clock / 2.4, start() { this.running = true; say('transport.start'); }, stop() { this.running = false; say('transport.stop'); }, onStep: () => () => {} };
 const voice: VoiceInput = {
-  state: 'on', level: .4, pitch: 57, start: async id => say(`voice.start ${id ?? ''}`), stop() {}, set() {},
+  state: 'on', level: .4, pitch: 57, feedback: false, start: async id => say(`voice.start ${id ?? ''}`), stop() {}, set() {},
   listInputs: async () => [{ id: '', label: 'Microphone Array (Intel Smart Sound)' }, { id: 'h', label: 'Headset (WH-1000XM5)' }],
 };
 const audio: any = {
-  voice,
+  voice, bandGains: new Float32Array(8), setBand(i: number, v: number) { this.bandGains[i] = v; },
   ready: true, start: async () => say('audio.start'), transport, drums, analysis, capturing: false,
   looper: {
     tracks, bars: 4, toggle: (i: number) => say(`toggle ${i}`), overdub: (i: number) => say(`overdub ${i}`), clear: (i: number) => { say(`clear ${i}`); }, undo: (i: number) => say(`undo ${i}`),
@@ -61,18 +61,18 @@ const audio: any = {
 const items: WorkspaceItemInfo[] = [];
 const subs: Record<string, Set<(d: any) => void>> = {};
 const fire = (e: string, d?: any) => subs[e]?.forEach(f => f(d));
-const add = (name: string, triangles = 1234) => { items.forEach(i => { i.selected = false; }); items.push({ id: String(Math.random()), name, triangles, selected: true }); fire('change'); };
+const add = (name: string, triangles = 1234) => { items.forEach(i => { i.selected = false; }); items.push({ id: String(Math.random()), name, triangles, selected: true, explode: 0 }); fire('change'); };
 const workspace: any = {
   name: 'workspace', items: () => items, select(id: string | null) { items.forEach(i => { i.selected = i.id === id; }); fire('change'); },
   async loadFiles(f: File[]) { say('load ' + f.map(x => x.webkitRelativePath || x.name).join(',')); }, addSample: (k: string) => { say('sample ' + k); add(k); },
   removeSelected() { say('remove'); const i = items.findIndex(x => x.selected); if (i >= 0) items.splice(i, 1); fire('change'); }, duplicateSelected: () => say('duplicate'), resetSelected: () => say('reset'),
-  cycleStyle: () => say('style'), setExplode: (v: number) => say(`explode ${v}`), undo: () => say('undo'), on(e: string, cb: any) { (subs[e] ??= new Set()).add(cb); return () => subs[e].delete(cb); },
+  cycleStyle: () => say('style'), setExplode: (v: number) => { items.forEach(i => { if (i.selected) i.explode = v; }); say(`explode ${v}`); }, undo: () => say('undo'), on(e: string, cb: any) { (subs[e] ??= new Set()).add(cb); return () => subs[e].delete(cb); },
 };
 let mode: ModeName = 'workspace', clock = 0;
 const HINTS: Partial<Record<InstrumentName, string>> = { strings: 'Pinch with both hands close together and pull apart to hang a string, then brush a finger through it.', voice: 'Sing, and pull your hands apart for echo' };
 const music: any = {
   name: 'music', instrument: 'strings' as InstrumentName, read: '', onInstrument: () => () => {}, readout: () => music.read, hint: () => HINTS[music.instrument as InstrumentName] ?? 'Hold up fingers to choose a chord',
-  tunings: ['Empty', 'Five strings', 'Minor pentatonic', 'Open E', 'Harp', 'Bass + lead'], loadTuning: (i: number) => say(`tuning ${i}`), clearStrings: () => say('clearStrings'),
+  tunings: ['Empty', 'Five strings', 'Minor pentatonic', 'Open E', 'Harp', 'Bass + lead'], loadTuning: (i: number) => say(`tuning ${i}`), clearStrings: () => say('clearStrings'), retryMicrophone: () => say('retryMicrophone'),
 };
 let outcome: TrackerStatus = { kind: 'running', fps: 30, latencyMs: 41 };
 
@@ -81,6 +81,8 @@ const ui = createUI({
   getMode: () => mode, setMode: m => { mode = m; say('mode ' + m); backdrop(); },
   startCamera: async () => { say('startCamera'); status = { kind: 'loading', message: 'Loading hand model (GPU)' }; if (!q.has('hang')) { await new Promise(r => setTimeout(r, 60)); status = outcome; if (outcome.kind === 'error') throw new Error(outcome.message); } },
   startMouseMode: () => { status = { kind: 'simulated' }; say('mouse'); }, toggleFullscreen: () => say('fullscreen'), quit: () => say('quit'),
+  suspend: () => say('suspend'), resume: () => say('resume'),
+  log: { event: (n, d) => say(`event ${n} ${JSON.stringify(d ?? {})}`), beginTask: (id) => say(`begin ${id}`), endTask: r => say(`end ${r}`), save: async () => 'C:\\Users\\someone-with-a-long-name\\Downloads\\jarvis-reality-log_2026-01-31_12-00-00.json' },
 });
 
 // What the world would draw: the mirrored, dimmed camera picture (a still from the tracking tests, if there is one) or the dark room.
@@ -106,7 +108,7 @@ const ctx: FrameContext = { dt: 0, time: 0, tracking: frame, settings: settings.
 /** One frame. Tests with ?manual step time themselves, exactly. */
 const stats = { n: 0, ms: 0, max: 0 };
 function tick(dt: number) {
-  clock += dt; ctx.dt = dt; ctx.time += dt; ctx.settings = settings.value;
+  clock += dt; frame.frameId++; ctx.dt = dt; ctx.time += dt; ctx.settings = settings.value;
   if (transport.running) { analysis.barPhase = (clock / 2.4) % 1; analysis.beatPhase = (clock / .6) % 1; drums.step = Math.floor(analysis.barPhase * 16); }
   if (!q.has('still')) for (const t of tracks) if (t.state !== 'empty') t.progress = (t.progress + dt / 5) % 1;
   const t0 = performance.now(); ui.update(ctx); const ms = performance.now() - t0;

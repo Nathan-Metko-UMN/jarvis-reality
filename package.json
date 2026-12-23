@@ -1,7 +1,7 @@
 {
   "name": "jarvis-reality",
   "productName": "Jarvis Reality",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "description": "Hand- and face-tracked hologram workspace with a gesture music mode",
   "author": "Nathan-Metko-UMN",
   "private": true,
@@ -12,6 +12,8 @@
     "dev": "npm run vendor && vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:speed": "node scripts/speed.mjs",
+    "test:gestures": "node scripts/gestures.mjs",
     "build": "npm run vendor && vite build",
     "app": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win --publish never"

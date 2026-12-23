@@ -36,11 +36,12 @@ export function slider(o: SliderOptions): Slider {
     if (q !== value) { value = q; show(); o.onInput(q); }
   };
   bindGesture(bar, {
-    start(x) {
+    start(x, _y, _extra, air) {
       const r = track.getBoundingClientRect(), at = o.min + clamp((x - r.left) / r.width) * (o.max - o.min);
       dragging = true; x0 = x;
       // Grabbing near the knob keeps the value; elsewhere the knob jumps to the finger.
-      raw = from = Math.abs(at - value) < (o.max - o.min) * 0.08 ? value : at;
+      // A hand always moves the knob from where it is: a pinch is too coarse to place it.
+      raw = from = air || Math.abs(at - value) < (o.max - o.min) * 0.08 ? value : at;
       setClass(el, 'dragging', true); put(raw);
     },
     move(x) { raw = from + (x - x0) / track.getBoundingClientRect().width * (o.max - o.min); put(raw); },

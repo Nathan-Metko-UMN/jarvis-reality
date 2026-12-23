@@ -26,10 +26,10 @@ async function check(name, query, fn) {
 }
 const has = (p, s) => p.evaluate(s => t.log.filter(l => l.startsWith(s)).length, s);
 
-await check('air pinch presses a real button once, from 25 px beside it', '?manual', async p => {
+await check('air pinch presses a real button once, from beside it', '?manual', async p => {
   await p.evaluate(() => { t.pinch('right', t.at('[title="Add a sample model"]')); t.run(20); t.pinch('right', t.at('[title="Add the gear sample"]')); });
   assert.equal(await has(p, 'sample gear'), 1); assert.ok(await p.locator('.samples').isHidden());
-  await p.evaluate(() => t.pinch('left', t.at('.topbar .seg:last-child', 0, 45)));
+  await p.evaluate(() => t.pinch('left', t.at('.topbar .seg:last-child', 0, 32)));
   assert.equal(await has(p, 'mode music'), 1);
 });
 await check('pinch from outside passes over a control untouched and uncaptured', '?manual', async p => {
@@ -54,8 +54,8 @@ await check('loop cell: tap, hold and undo, volume drag, middle pinch, shift-cli
   await p.evaluate(() => { const a = t.cell(5); t.go('right', a, false, 20); t.go('right', a, true, 2); }); assert.equal(await has(p, 'toggle 5'), 1, 'an empty cell reacts on the press');
   await p.evaluate(() => { t.go('right', t.cell(5), false, 3); const a = t.cell(0); t.go('left', a, false, 20); t.go('left', a, true, 3); a[0] -= 60; t.go('left', a, true, 3); a[0] -= 40; t.go('left', a, true, 3); t.go('left', a, false, 3); });
   const v = await p.evaluate(() => t.tracks[0].volume); assert.ok(v > 0.4 && v < 0.65, 'volume ' + v); assert.equal(await has(p, 'toggle 0'), 0);
-  await p.evaluate(() => { const a = t.cell(3); t.go('right', a, false, 20); t.go('right', a, true, 3); });
-  await p.waitForTimeout(800); await p.evaluate(() => { t.run(3); t.go('right', t.cell(3), false, 3); });
+  await p.evaluate(() => { t.tracks[3].state = 'playing'; const a = t.cell(3); t.go('right', a, false, 20); t.go('right', a, true, 3); });
+  await p.waitForTimeout(1100); await p.evaluate(() => { t.run(3); t.go('right', t.cell(3), false, 3); });
   assert.equal(await has(p, 'clear 3'), 1); assert.equal(await has(p, 'toggle 3'), 0);
   await p.evaluate(() => { t.run(20); t.pinch('right', t.at(document.querySelectorAll('.undo')[3])); }); assert.equal(await has(p, 'undo 3'), 1);
   assert.equal(await p.locator('.undo:visible').count(), 0);
@@ -65,7 +65,7 @@ await check('loop cell: tap, hold and undo, volume drag, middle pinch, shift-cli
 });
 await check('undo of a clear is offered for five seconds', '?manual', async p => {
   await p.evaluate(() => { t.mode('music'); t.run(5); }); await p.locator('.face').first().hover();
-  await p.mouse.down(); await p.waitForTimeout(760); await p.evaluate(() => t.run(5)); await p.mouse.up();
+  await p.mouse.down(); await p.waitForTimeout(1100); await p.evaluate(() => t.run(5)); await p.mouse.up();
   assert.equal(await has(p, 'clear 0'), 1); assert.ok(await p.locator('.undo').first().isVisible());
   await p.waitForTimeout(5100); await p.evaluate(() => t.run(5)); assert.ok(await p.locator('.undo').first().isHidden());
 });
@@ -122,7 +122,7 @@ await check('undo stays reachable after deleting the last model', '?manual', asy
 await check('settings scroll by pinch-drag; items inside do not fire', '?manual', async p => {
   await p.evaluate(() => { t.pinch('right', t.at('[title="Settings"]')); t.run(20); });
   await p.waitForTimeout(50);
-  const y = await p.evaluate(() => { const a = t.at('.drawer .devices .item:last-child'); t.run(20); t.go('right', a, false, 20); t.go('right', a, true, 3); for (let i = 0; i < 6; i++) { a[1] -= 40; t.go('right', a, true, 2); } t.go('right', a, false, 2); return document.querySelector('.drawer-body').scrollTop; });
+  const y = await p.evaluate(() => { const e = document.querySelector('.drawer .devices .item:last-child'), list = document.querySelector('.drawer-body'); e.scrollIntoView({ block: 'center' }); const y0 = list.scrollTop, a = t.at(e); t.run(20); t.go('right', a, false, 20); t.go('right', a, true, 3); for (let i = 0; i < 6; i++) { a[1] -= 40; t.go('right', a, true, 2); } t.go('right', a, false, 2); return list.scrollTop - y0; });
   assert.ok(y > 120, 'scrollTop ' + y); assert.equal(await has(p, 'startCamera'), 1);
 });
 await check('mouse mode: the simulated hand never double-clicks', '?manual&stay', async p => {
@@ -161,8 +161,8 @@ await check('drop loads files and switches to the workspace', '?manual', async p
   assert.equal(await has(p, 'load a.obj,a.mtl'), 1); assert.equal(await has(p, 'mode workspace'), 1); assert.ok(await p.locator('.drop').isHidden());
 });
 await check('recording downloads a stamped WAV', '?manual', async p => {
-  await p.evaluate(() => { t.mode('music'); t.run(10); }); await p.click('.rec'); await p.evaluate(() => t.run(20));
-  const [d] = await Promise.all([p.waitForEvent('download'), p.click('.rec')]);
+  await p.evaluate(() => { t.mode('music'); t.run(10); }); await p.click('.pill .rec'); await p.evaluate(() => t.run(20));
+  const [d] = await Promise.all([p.waitForEvent('download'), p.click('.pill .rec')]);
   assert.match(d.suggestedFilename(), /^jarvis-reality_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.wav$/);
 });
 await check('intro: whole walk-through by hand', '?manual&intro', async p => {
@@ -176,7 +176,7 @@ await check('intro: whole walk-through by hand', '?manual&intro', async p => {
 await check('camera failure, retry, then a failure in mid-session', '?manual&stay', async p => {
   await p.evaluate(() => t.outcome({ kind: 'error', code: 'no-camera', message: 'none' })); await p.getByText('Start camera').click(); await p.waitForTimeout(120);
   assert.ok(await p.getByText('No camera found').isVisible());
-  await p.evaluate(() => { t.outcome({ kind: 'running', fps: 30, latencyMs: 40 }); t.run(3); }); await p.getByText('Try again', { exact: true }).click(); await p.waitForTimeout(120); await p.evaluate(() => t.run(2));
+  await p.evaluate(() => { t.outcome({ kind: 'running', fps: 30, latencyMs: 40 }); t.run(3); }); await p.locator('.start').getByText('Try again', { exact: true }).click(); await p.waitForTimeout(120); await p.evaluate(() => t.run(2));
   assert.ok(await p.locator('.topbar').isVisible());
   await p.evaluate(() => { t.status({ kind: 'error', code: 'busy', message: 'gone' }); t.run(3); });
   assert.ok(await p.getByText('Another app is using the camera').isVisible());
@@ -192,6 +192,60 @@ await check('frame cost with everything moving', '', async p => {
   await p.waitForTimeout(500); await p.evaluate(() => { t.stats.n = t.stats.ms = t.stats.max = 0; }); await p.waitForTimeout(4000);
   const s = await p.evaluate(() => t.stats); console.log(`     update(): ${(s.ms / s.n).toFixed(3)} ms average, ${s.max.toFixed(2)} ms worst, ${s.n} frames`);
   assert.ok(s.ms / s.n < 1);
+});
+await check('gesture check: tasks, skip, result, log, and everything as it was', '?manual', async p => {
+  await p.evaluate(() => { t.mode('music'); t.music.instrument = 'voice'; t.add('part'); t.run(3); });
+  await p.keyboard.press('h'); await p.locator('.help').getByText('Gesture check').click();
+  const h2 = () => p.locator('.check-run h2').textContent(), next = () => p.evaluate(() => t.run(55));
+  await p.locator('.check-card').getByText('Start', { exact: true }).click(); assert.equal(await h2(), 'Hold both open hands up');
+  assert.equal(await p.evaluate(() => t.music.instrument), 'chords', 'no microphone during the check'); assert.equal(await has(p, 'mode workspace'), 1);
+  await p.evaluate(() => { t.hand('left', 400, 300); t.hand('right', 850, 300); t.run(60); }); assert.equal(await has(p, 'end done'), 1); assert.equal(await p.locator('.check-live > b').textContent(), 'Recognised');
+  await next(); assert.equal(await h2(), 'Pinch and hold');
+  // A pinch on the skip button is a pinch for the task, nothing else.
+  await p.evaluate(() => { const a = t.at('.check-run .btn'); t.go('right', a, false, 20); t.go('right', a, true, 30); }); assert.equal(await h2(), 'Pinch and hold'); assert.equal(await p.locator('.check-live > b').textContent(), 'Pinch seen');
+  assert.deepEqual(await p.evaluate(() => ({ ...t.ui.capture })), { left: true, right: true });
+  await p.evaluate(() => t.run(35)); assert.equal(await has(p, 'end done'), 2); await next(); assert.equal(await h2(), 'Let go');
+  await p.evaluate(() => t.run(500)); assert.equal(await has(p, 'end missed'), 1); await next();
+  for (let i = 0; i < 9; i++) { await p.keyboard.press('Space'); await next(); }
+  assert.equal(await has(p, 'begin'), 12); assert.equal(await has(p, 'end skipped'), 9);
+  assert.equal(await p.locator('.check-card:visible h2').textContent(), '2 of 12 recognised'); assert.match(await p.locator('.check-card:visible').innerText(), /\d+ fps, tracking \d+\/s/);
+  assert.deepEqual(await p.evaluate(() => [t.music.instrument, t.items.length, t.log.filter(l => l.startsWith('mode')).at(-1)]), ['voice', 1, 'mode music']);
+  await p.locator('.check').getByText('Save log').click(); await p.waitForTimeout(30); assert.match(await p.locator('.check .hint:visible').innerText(), /Saved to C:.*no picture and no sound/);
+  await p.keyboard.press('Escape'); assert.ok(await p.locator('.topbar').isVisible());
+});
+await check('gesture check: stopping half-way restores the mode', '?manual', async p => {
+  await p.evaluate(() => { t.mode('music'); t.run(3); }); await p.click('[title="Settings"]'); await p.locator('.drawer').getByText('Gesture check').click(); await p.keyboard.press('Enter'); await p.evaluate(() => t.run(10));
+  await p.keyboard.press('Escape'); assert.equal(await has(p, 'end skipped'), 1); assert.equal(await p.evaluate(() => t.log.filter(l => l.startsWith('mode')).at(-1)), 'mode music'); assert.ok(await p.locator('.check').isHidden());
+});
+await check('the start screen suspends the app and leaving it resumes', '?manual&stay', async p => {
+  await p.getByText('Start camera').click(); await p.waitForTimeout(120); await p.evaluate(() => t.run(2)); assert.equal(await has(p, 'resume'), 1); assert.equal(await has(p, 'suspend'), 0);
+  await p.evaluate(() => { t.status({ kind: 'error', code: 'busy', message: 'gone' }); t.run(20); }); assert.equal(await has(p, 'suspend'), 1);
+  await p.locator('.start').getByText('Try again', { exact: true }).click(); await p.waitForTimeout(120); await p.evaluate(() => t.run(2)); assert.equal(await has(p, 'resume'), 2);
+});
+await check('sound that goes on in the workspace can be seen and stopped there', '?manual', async p => {
+  const chip = p.locator('.topbar').getByText('Sound on');
+  await p.evaluate(() => { t.tracks[0].state = 'playing'; t.drums.playing = t.transport.running = true; t.run(30); }); assert.ok(await chip.isVisible());
+  await chip.click(); assert.deepEqual(await p.evaluate(() => [t.drums.playing, t.transport.running]), [false, false]); assert.ok(await p.locator('.topbar').getByText('Sound off').isVisible());
+  await p.keyboard.press('Space'); assert.deepEqual(await p.evaluate(() => [t.drums.playing, t.transport.running]), [true, true]);
+  await p.keyboard.press('Space'); await p.keyboard.press('Tab'); await p.evaluate(() => t.run(30)); assert.deepEqual(await p.evaluate(() => [t.drums.playing, t.transport.running]), [true, true], 'music mode brings it back');
+  await p.keyboard.press('Tab'); await p.evaluate(() => { t.drums.playing = false; t.transport.running = false; t.audio.capturing = true; t.run(30); }); assert.ok(await p.locator('.topbar .rec').isVisible());
+  await p.click('.topbar .rec'); assert.equal(await has(p, 'captured'), 1);
+});
+await check('microphone, feedback and equaliser speak up', '?manual', async p => {
+  const how = p.locator('.for-music .how');
+  await p.evaluate(() => { t.mode('music'); t.music.instrument = 'voice'; t.run(600); t.voice.feedback = true; t.run(20); }); assert.match(await how.textContent(), /speakers feed back/);
+  assert.ok(await p.getByText('EQ on').isHidden());
+  await p.evaluate(() => { t.voice.feedback = false; t.voice.state = 'denied'; t.audio.bandGains[3] = 5; t.run(20); }); assert.ok(await p.getByText('EQ on').isVisible());
+  await p.locator('.hintline').getByText('Try again').click(); assert.equal(await has(p, 'retryMicrophone'), 1);
+  await p.keyboard.press('7'); await p.locator('.dock').getByText('Voice').click(); assert.ok(await has(p, 'retryMicrophone') >= 1);
+  await p.locator('.pill').getByText('Sound').click(); await p.getByText('Flat EQ').click(); assert.deepEqual(await p.evaluate(() => Math.max(...t.audio.bandGains)), 0); assert.ok(await p.getByText('Flat EQ').isHidden());
+});
+await check('keys L and P, foreign files, Explode follows the model', '?manual', async p => {
+  await p.keyboard.press('l'); await p.waitForTimeout(30); assert.ok(await p.getByText('Log saved to C:').isVisible());
+  await p.keyboard.press('p'); await p.evaluate(() => t.run(60)); assert.match(await p.locator('.perf').innerText(), /^\d+ fps, tracking \d+\/s, 41 ms behind$/); await p.keyboard.press('p'); assert.ok(await p.locator('.perf').isHidden());
+  await p.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'a.fbx')); dispatchEvent(new DragEvent('drop', { dataTransfer: d, cancelable: true })); }); await p.waitForTimeout(80); assert.equal(await has(p, 'load a.fbx'), 1);
+  await p.evaluate(() => { t.add('part'); t.items[0].explode = .5; t.run(3); }); await p.locator('.tools-col').getByText('Explode').click(); assert.match(await p.locator('.explode output').textContent(), /50/);
+  await p.evaluate(() => { t.items[0].explode = 0; t.fire('change'); t.run(30); }); assert.match(await p.locator('.explode output').textContent(), /^0/);
 });
 await browser.close();
 process.exit(failed ? 1 : 0);

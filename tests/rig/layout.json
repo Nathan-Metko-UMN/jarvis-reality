@@ -1,0 +1,368 @@
+{
+ "width": 1440,
+ "height": 820,
+ "music": [
+  {
+   "name": "Workspace",
+   "kind": "button",
+   "x": 92,
+   "y": 21,
+   "w": 114,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Music",
+   "kind": "button",
+   "x": 214,
+   "y": 21,
+   "w": 80,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Camera picture on or off (V)",
+   "kind": "button",
+   "x": 1077,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Gestures and shortcuts (H)",
+   "kind": "button",
+   "x": 1143,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Settings",
+   "kind": "button",
+   "x": 1208,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Full screen (F11)",
+   "kind": "button",
+   "x": 1274,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Strings (1)",
+   "kind": "button",
+   "x": 112,
+   "y": 203,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Chords (2)",
+   "kind": "button",
+   "x": 112,
+   "y": 262,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Stretch (3)",
+   "kind": "button",
+   "x": 112,
+   "y": 321,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Voice (4)",
+   "kind": "button",
+   "x": 112,
+   "y": 380,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Time (5)",
+   "kind": "button",
+   "x": 112,
+   "y": 440,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Beat (6)",
+   "kind": "button",
+   "x": 112,
+   "y": 499,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "More instruments",
+   "kind": "button",
+   "x": 112,
+   "y": 558,
+   "w": 77,
+   "h": 59,
+   "edge": "left"
+  },
+  {
+   "name": "Loop 1",
+   "kind": "drag",
+   "x": 1264,
+   "y": 196,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Loop 2",
+   "kind": "drag",
+   "x": 1264,
+   "y": 273,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Loop 3",
+   "kind": "drag",
+   "x": 1264,
+   "y": 350,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Loop 4",
+   "kind": "drag",
+   "x": 1264,
+   "y": 427,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Loop 5",
+   "kind": "drag",
+   "x": 1264,
+   "y": 503,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Loop 6",
+   "kind": "drag",
+   "x": 1264,
+   "y": 580,
+   "w": 69,
+   "h": 69,
+   "edge": "right"
+  },
+  {
+   "name": "Start or stop the beat (Space)",
+   "kind": "button",
+   "x": 440,
+   "y": 714,
+   "w": 53,
+   "h": 46,
+   "edge": "bottom"
+  },
+  {
+   "name": "Tempo",
+   "kind": "drag",
+   "x": 502,
+   "y": 717,
+   "w": 87,
+   "h": 41,
+   "edge": "bottom"
+  },
+  {
+   "name": "Length of new loops: tap to change",
+   "kind": "button",
+   "x": 680,
+   "y": 714,
+   "w": 99,
+   "h": 46,
+   "edge": "bottom"
+  },
+  {
+   "name": "Record everything you hear to a WAV file",
+   "kind": "button",
+   "x": 788,
+   "y": 714,
+   "w": 104,
+   "h": 46,
+   "edge": "bottom"
+  },
+  {
+   "name": "Key, scale, groove and volume",
+   "kind": "button",
+   "x": 901,
+   "y": 714,
+   "w": 99,
+   "h": 46,
+   "edge": "bottom"
+  }
+ ],
+ "workspace": [
+  {
+   "name": "Workspace",
+   "kind": "button",
+   "x": 69,
+   "y": 21,
+   "w": 114,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Music",
+   "kind": "button",
+   "x": 191,
+   "y": 21,
+   "w": 80,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Camera picture on or off (V)",
+   "kind": "button",
+   "x": 969,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Recenter the view on where you sit now (R)",
+   "kind": "button",
+   "x": 1034,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "3D calibration: fit the view to you (C)",
+   "kind": "button",
+   "x": 1100,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Gestures and shortcuts (H)",
+   "kind": "button",
+   "x": 1166,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Settings",
+   "kind": "button",
+   "x": 1232,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Full screen (F11)",
+   "kind": "button",
+   "x": 1297,
+   "y": 21,
+   "w": 59,
+   "h": 49,
+   "edge": "top"
+  },
+  {
+   "name": "Open 3D files (Ctrl+O)",
+   "kind": "button",
+   "x": 1274,
+   "y": 169,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Add a sample model",
+   "kind": "button",
+   "x": 1274,
+   "y": 228,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Original, hologram or wireframe",
+   "kind": "button",
+   "x": 1274,
+   "y": 297,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Pull the parts of the selected model apart",
+   "kind": "button",
+   "x": 1274,
+   "y": 356,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Duplicate the selected model",
+   "kind": "button",
+   "x": 1274,
+   "y": 415,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Back to its starting place and size",
+   "kind": "button",
+   "x": 1274,
+   "y": 474,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Delete the selected model (Del)",
+   "kind": "button",
+   "x": 1274,
+   "y": 533,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  },
+  {
+   "name": "Undo the last change (Ctrl+Z)",
+   "kind": "button",
+   "x": 1274,
+   "y": 592,
+   "w": 77,
+   "h": 59,
+   "edge": "right"
+  }
+ ]
+}

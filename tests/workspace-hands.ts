@@ -18,12 +18,15 @@ export class FakeHand {
   readonly state: HandState;
   private want = { present: false, pinch: false, gesture: 'none' as GestureName };
   private readonly pos = { x: 0, y: 0, z: -3.5 };
+  /** thumb to index tip in palm lengths; null = whatever fits the pinch */
+  private gap: number | null = null; private wide: number | null = null;
   constructor(side: Side) { this.state = makeHand(side); }
   show(v = true) { this.want.present = v; return this; }
   at(x: number, y: number, z = -3.5) { this.pos.x = x; this.pos.y = y; this.pos.z = z; return this; }
   move(x: number, y: number, z = 0) { return this.at(this.pos.x + x, this.pos.y + y, this.pos.z + z); }
   rotate(x: number, y: number, z: number) { const q = new Quaternion().setFromEuler(new Euler(x, y, z)); Object.assign(this.state.rotation, { x: q.x, y: q.y, z: q.z, w: q.w }); this.state.roll = z; return this; }
   pinch(v = true) { this.want.pinch = v; return this; }
+  fingers(gap: number | null, openness: number | null = null) { this.gap = gap; this.wide = openness; return this; }
   gesture(g: GestureName) { this.want.gesture = g; return this; }
   step(dt: number) {
     const s = this.state, w = this.want;
@@ -31,8 +34,11 @@ export class FakeHand {
     if (s.present) {
       for (const k of ['x', 'y', 'z'] as const) { s.velocity[k] = s.appeared ? 0 : (this.pos[k] - s.pinchPoint[k]) / dt; s.pinchPoint[k] = this.pos[k]; s.palm[k] = this.pos[k]; }
       s.palm.y -= 0.12;
+      const [wrist, thumb, index, knuckle] = [s.points[0], s.points[4], s.points[8], s.points[9]], g = (this.gap ?? (w.pinch ? 0.15 : 0.9)) * 0.9;
+      Object.assign(wrist, s.palm); Object.assign(knuckle, s.palm); wrist.y -= 0.45; knuckle.y += 0.45;
+      Object.assign(thumb, s.pinchPoint); Object.assign(index, s.pinchPoint); thumb.x -= g / 2; index.x += g / 2;
       if (s.gesture !== w.gesture) { s.gesture = w.gesture; s.gestureHeld = 0; } else s.gestureHeld += dt;
-      s.openness = w.gesture === 'fist' ? 0 : w.gesture === 'open' ? 1 : 0.6;
+      s.openness = this.wide ?? (w.gesture === 'fist' ? 0 : w.gesture === 'open' ? 1 : w.pinch ? 0.4 : 0.6);
       s.cursor.x = 0.5 + s.pinchPoint.x / 5; s.cursor.y = 0.5 - s.pinchPoint.y / 3;
     }
     const p = s.pinch[0], down = w.pinch;

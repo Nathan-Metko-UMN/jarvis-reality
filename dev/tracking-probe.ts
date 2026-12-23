@@ -1,8 +1,9 @@
 /** Raw model check: runs still images through the real worker. window.probe(url, delegate) -> messages */
-import type { FromWorker } from '../src/tracking/protocol';
+import type { FromWorker, ModelName } from '../src/tracking/protocol';
 let w: Worker | null = null;
 let onMsg: (m: FromWorker) => void = () => {};
 let ts = 1000;
+const ALL: ModelName[] = ['hands', 'face', 'pose'];
 const start = (delegate: 'GPU' | 'CPU') => new Promise<string[]>((res, rej) => {
   w?.terminate();
   const log: string[] = [];
@@ -16,7 +17,7 @@ const start = (delegate: 'GPU' | 'CPU') => new Promise<string[]>((res, rej) => {
     if (m.type === 'error') rej(new Error(m.message));
   };
   const root = new URL(import.meta.env.DEV ? '/' : './', document.baseURI).href;
-  w.postMessage({ type: 'init', wasmBase: root + 'vendor/mediapipe', modelBase: root + 'models', delegate });
+  w.postMessage({ type: 'init', wasmBase: root + 'vendor/mediapipe', modelBase: root + 'models', delegate, models: ALL });
 });
 /** Pads the picture into a 1280x720 frame, as a webcam would deliver it, and feeds it `n` times. */
 const probe = async (url: string, n = 6, scale = 1) => {
@@ -36,7 +37,7 @@ const probe = async (url: string, n = 6, scale = 1) => {
         if (m.type === 'pose') { out.pose = m.pose && { image: [...m.pose.image], world: [...m.pose.world] }; out.ms.pose.push(+m.ms.toFixed(1)); }
         if (m.type === 'idle') res();
       };
-      w!.postMessage({ type: 'frame', frame, ts }, [frame]);
+      w!.postMessage({ type: 'frame', frame, ts, run: ALL }, [frame]);
     });
   }
   return out;
@@ -53,7 +54,7 @@ const feed = async (url: string, at: number, forget = false) => {
       if (m.type === 'pose') out.pose = m.pose && { image: [...m.pose.image], world: [...m.pose.world] };
       if (m.type === 'idle') res();
     };
-    w!.postMessage({ type: 'frame', frame, ts: at, forget }, [frame]);
+    w!.postMessage({ type: 'frame', frame, ts: at, run: ALL, forget }, [frame]);
   });
   return out;
 };

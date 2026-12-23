@@ -1,5 +1,5 @@
 /** Pure gesture -> parameter functions. No state, no Three.js. */
-import type { ScaleName, ScreenInfo, Vec3 } from '../core/types';
+import type { ScaleName, ScreenInfo, Vec3, ViewName } from '../core/types';
 import { clamp, invLerp, lerp, remap, smoothstep } from '../core/math';
 import { HAND_Z_NEUTRAL, NEUTRAL_EYE, unprojectNeutral } from '../core/projection';
 import { softSnap } from '../core/scales';
@@ -34,8 +34,12 @@ export const wrapAngle = (a: number): number => {
   return a;
 };
 
-/** 1 when pushed to the screen, about 0.6 at rest, 0 pulled right back. */
-export const pushAmount = (z: number): number => smoothstep(HAND_Z_NEUTRAL + 2.6, HAND_Z_NEUTRAL - 2.2, z);
+/** 1 when pushed to the screen, about 0.6 at rest, 0 pulled right back. In the room that is away from the user (-z), in the
+ *  mirrored camera picture it is toward the viewer (+z). */
+export const pushAmount = (z: number, view: ViewName = 'room'): number => {
+  const d = view === 'ar' ? HAND_Z_NEUTRAL - z : z - HAND_Z_NEUTRAL;
+  return smoothstep(2.6, -2.2, d);
+};
 
 // ── strings ──────────────────────────────────────────────────────────
 /** String length as a fraction of the window width: short = E5, almost the whole width = E2. */
@@ -130,6 +134,8 @@ export function shiftHz(dx: number, twist: number): number {
 // ── beat ─────────────────────────────────────────────────────────────
 /** Peak pinch-closing speed (strength/s) -> velocity. Slow, careful pinches still give a solid hit. */
 export const pinchVelocity = (rate: number): number => lerp(0.45, 1, smoothstep(2, 16, rate));
+/** What readout() says while the hands already show the same thing: the HUD must not repeat it, but learns that the instrument is in use. */
+export const AT_HAND = ' ';
 export const strikeVelocity = (speed: number): number => lerp(0.4, 1, smoothstep(1.2, 9, speed));
 export const grooveDensity = (y: number): number => remap(y, -0.35, 0.7, 0, 1);
 
@@ -138,4 +144,4 @@ export const grooveDensity = (y: number): number => remap(y, -0.35, 0.7, 0, 1);
 export const armLift = (raise: number, extension: number): number =>
   raise > 0 ? raise * smoothstep(0.4, 0.72, extension) : raise;
 /** Without a visible arm only a palm at the very top of the picture counts as raised. */
-export const handLift = (y: number): number => clamp(y * 0.85, -1, 1);
+export const handLift = (y: number): number => clamp(y * 0.7, -1, 1);
