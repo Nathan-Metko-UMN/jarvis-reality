@@ -1,0 +1,388 @@
+/**
+ * Shared contracts. Every module talks to the others ONLY through these types.
+ *
+ * WORLD SPACE: 1 unit = 10 cm of real space. The physical screen is the plane z = 0,
+ * centred on the origin. +x = user's right, +y = up, +z = OUT of the screen toward the
+ * user. The room/holograms live mostly at z < 0 ("behind the glass"); z > 0 pops out.
+ * The visible part of the plane z=0 is exactly `ScreenInfo.width x ScreenInfo.height` units.
+ *
+ * MIRRORING: tracking output is already mirrored so that the user's right hand appears on the
+ * right of the screen. 'left' / 'right' always mean the USER'S anatomical hands.
+ */
+import type * as THREE from 'three';
+
+export interface Vec3 { x: number; y: number; z: number }
+export interface Quat { x: number; y: number; z: number; w: number }
+export type Side = 'left' | 'right';
+
+/** 0 thumb, 1 index, 2 middle, 3 ring, 4 pinky */
+export type FingerIndex = 0 | 1 | 2 | 3 | 4;
+
+export type GestureName =
+  | 'none' | 'open' | 'fist' | 'point' | 'peace' | 'three' | 'four'
+  | 'thumbsUp' | 'thumbsDown' | 'rock' | 'phone' | 'pinch' | 'gun';
+
+/** Thumb-to-fingertip pinch, one per non-thumb finger. Hysteresis + debounce already applied. */
+export interface PinchState {
+  /** 0 = far apart, 1 = touching */
+  strength: number;
+  down: boolean;
+  /** true only for the single render frame on which it changed */
+  pressed: boolean;
+  released: boolean;
+  /** seconds since `down` last changed */
+  heldFor: number;
+}
+
+export interface HandState {
+  side: Side;
+  /** False when not tracked. All other fields keep last-known values while absent;
+   *  pinches are released (with one `released` frame) after a short grace period. */
+  present: boolean;
+  /** true only on the frame it (re)appears / disappears */
+  appeared: boolean;
+  vanished: boolean;
+  confidence: number;
+  /** 21 MediaPipe landmarks in WORLD SPACE units, smoothed, ready to draw. */
+  points: Vec3[];
+  /** Palm centre, world space. */
+  palm: Vec3;
+  /** Palm velocity in units/s. */
+  velocity: Vec3;
+  /** Midpoint of thumb tip & index tip: the grab point, world space. Stable while pinching. */
+  pinchPoint: Vec3;
+  /** Where this hand points on screen, normalised 0..1 from top-left (for DOM hit tests). */
+  cursor: { x: number; y: number };
+  /** Palm orientation. Identity = open palm facing the camera, fingers up. */
+  rotation: Quat;
+  /** Hand roll in radians about the view axis. 0 = fingers up, + = counter-clockwise on screen. */
+  roll: number;
+  /** Per-finger curl, 0 = straight, 1 = fully curled. */
+  curl: [number, number, number, number, number];
+  /** Per-finger extended flags with hysteresis. */
+  extended: [boolean, boolean, boolean, boolean, boolean];
+  /** A finger "tap" (quick curl and return, or quick downward strike) this frame, 0 = none else velocity 0..1. */
+  tap: [number, number, number, number, number];
+  /** 0 = fingers together, 1 = fingers fully fanned. */
+  spread: number;
+  /** 0 = fist, 1 = flat open hand. */
+  openness: number;
+  /** index, middle, ring, pinky */
+  pinch: [PinchState, PinchState, PinchState, PinchState];
+  gesture: GestureName;
+  /** Seconds the current gesture has been held. */
+  gestureHeld: number;
+}
+
+export interface ArmState {
+  present: boolean;
+  /** 0 = wrist at shoulder, 1 = arm fully straight */
+  extension: number;
+  /** -1 = hanging straight down, 0 = horizontal, 1 = straight up */
+  raise: number;
+  /** elbow angle in radians, PI = straight */
+  elbow: number;
+  /** normalised mirrored image coordinates (0..1, y down) of shoulder, elbow, wrist */
+  joints: [Vec3, Vec3, Vec3];
+}
+
+export interface HeadState {
+  present: boolean;
+  /** Midpoint between the eyes in world space (units of 10 cm), smoothed.
+   *  Neutral about (0, 0, 6). Eases back to neutral when the face is lost. */
+  eye: Vec3;
+  /** radians; + yaw = user turned to their right, + pitch = looking up */
+  yaw: number; pitch: number; roll: number;
+  mouthOpen: number;
+  smile: number;
+  browRaise: number;
+  /** true for one frame */
+  blink: boolean;
+}
+
+export interface TrackingFrame {
+  /** performance.now() ms of the camera frame that produced the current raw data */
+  timestamp: number;
+  /** increments for every new camera result (render frames between them share the id) */
+  frameId: number;
+  hands: { left: HandState; right: HandState };
+  arms: { left: ArmState; right: ArmState };
+  head: HeadState;
+}
+
+export type TrackerStatus =
+  | { kind: 'idle' } | { kind: 'loading'; message: string }
+  | { kind: 'running'; fps: number; latencyMs: number }
+  | { kind: 'simulated' }
+  | { kind: 'error'; message: string; code: 'no-camera' | 'denied' | 'busy' | 'model' | 'unknown' };
+
+export interface Tracker {
+  readonly status: TrackerStatus;
+  /** Live, mutable: read it inside update(), do not retain nested references across frames. */
+  readonly frame: TrackingFrame;
+  /** <video> showing the raw (un-mirrored) camera, for the preview. Null in simulation. */
+  readonly video: HTMLVideoElement | null;
+  start(deviceId?: string): Promise<void>;
+  stop(): void;
+  listCameras(): Promise<{ id: string; label: string }[]>;
+  /** Call once per render frame BEFORE anything reads `frame`: interpolates, filters, sets edge flags. */
+  update(dt: number, nowMs: number): void;
+  /** Take the user's current head position as neutral (straight-on). */
+  recenter(): void;
+  configure(s: Settings, screen: ScreenInfo): void;
+  onStatus(cb: (s: TrackerStatus) => void): () => void;
+}
+
+/** Physical screen size in world units (10 cm). */
+export interface ScreenInfo { width: number; height: number; pxWidth: number; pxHeight: number }
+
+export interface Settings {
+  cameraId: string;
+  /** Diagonal of the display in inches. */
+  screenInches: number;
+  /** Horizontal camera field of view, degrees. */
+  cameraFov: number;
+  /** Multiplier for head-parallax, 0..2. 1 = physically correct. */
+  parallax: number;
+  /** 0 = responsive, 1 = very smooth */
+  smoothing: number;
+  /** How much hand travel is needed to cross the screen. 1 = default, higher = less travel. */
+  reach: number;
+  /** 0..1 */
+  bloom: number;
+  quality: 'low' | 'medium' | 'high';
+  showCamera: boolean;
+  masterVolume: number;
+  bpm: number;
+  key: number;           // 0..11, 0 = C
+  scale: ScaleName;
+  /** 0 = free glide, 1 = hard snap to scale notes */
+  pitchSnap: number;
+  armFx: boolean;
+  seenIntro: boolean;
+}
+
+export type ScaleName = 'minorPentatonic' | 'majorPentatonic' | 'minor' | 'major' | 'dorian' | 'phrygian' | 'chromatic';
+export type ModeName = 'workspace' | 'music';
+
+export interface SettingsStore {
+  readonly value: Readonly<Settings>;
+  set(patch: Partial<Settings>): void;
+  subscribe(cb: (s: Readonly<Settings>, changed: Partial<Settings>) => void): () => void;
+}
+
+/** Handed to every module's update() once per render frame. */
+export interface FrameContext {
+  dt: number;          // seconds, clamped to 0.1
+  time: number;        // seconds since start
+  tracking: TrackingFrame;
+  settings: Readonly<Settings>;
+  screen: ScreenInfo;
+  audio: AudioAnalysis;
+  /** Hands currently captured by the 2D UI (hovering/pressing a control). Scene interactions must
+   *  ignore a hand whose flag is true, unless that hand is already mid-grab. */
+  uiCapture: { left: boolean; right: boolean };
+}
+
+// ───────────────────────────── modes & world ─────────────────────────────
+
+export interface Mode {
+  readonly name: ModeName;
+  /** Root added to the scene by main; toggle visibility in enter/exit. */
+  readonly root: THREE.Group;
+  enter(): void;
+  exit(): void;
+  update(ctx: FrameContext): void;
+  dispose(): void;
+}
+
+export interface World {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+  /** Expanding ring + particle burst at a world position. strength 0..1 */
+  pulse(at: Vec3, strength: number, color?: number): void;
+  setMode(mode: ModeName): void;
+  /** Off-axis camera from ctx.tracking.head.eye, animates the room, hand skeletons, then renders with bloom. */
+  update(ctx: FrameContext): void;
+  resize(pxWidth: number, pxHeight: number, screen: ScreenInfo): void;
+  applySettings(s: Readonly<Settings>): void;
+  dispose(): void;
+}
+
+// ───────────────────────────── workspace ─────────────────────────────
+
+export interface WorkspaceItemInfo { id: string; name: string; triangles: number; selected: boolean }
+
+export interface Workspace extends Mode {
+  readonly name: 'workspace';
+  /** Accepts everything the user picked/dropped at once so .gltf+.bin+textures and .obj+.mtl resolve. */
+  loadFiles(files: File[]): Promise<void>;
+  addSample(kind: 'reactor' | 'gear' | 'drone' | 'cube'): void;
+  items(): WorkspaceItemInfo[];
+  select(id: string | null): void;
+  removeSelected(): void;
+  duplicateSelected(): void;
+  resetSelected(): void;
+  /** cycles original -> hologram -> wireframe */
+  cycleStyle(): void;
+  /** 0..1: separates the selected model's parts */
+  setExplode(amount: number): void;
+  undo(): void;
+  on(event: 'change' | 'progress' | 'error' | 'grab' | 'release', cb: (detail: any) => void): () => void;
+}
+
+// ───────────────────────────── audio ─────────────────────────────
+
+/** Always valid, even before audio starts (all zeros). Refilled in place each frame. */
+export interface AudioAnalysis {
+  /** 64 log-spaced bands, 40 Hz..16 kHz, 0..1 */
+  bands: Float32Array;
+  /** 512 time-domain samples -1..1 of the master */
+  waveform: Float32Array;
+  level: number; bass: number; mid: number; treble: number;
+  /** 0..1 position inside the current beat / bar */
+  beatPhase: number; barPhase: number;
+  /** true for one frame on every beat */
+  beat: boolean;
+}
+
+export type DrumName = 'kick' | 'snare' | 'hat' | 'openHat' | 'clap' | 'tom' | 'rim' | 'crash';
+
+export interface Transport {
+  readonly running: boolean;
+  bpm: number;
+  /** AudioContext time of the next boundary (strictly in the future). */
+  nextBeat(): number; nextBar(): number; nextSixteenth(): number;
+  /** context time -> bars since start (float) */
+  positionBars(at?: number): number;
+  start(): void; stop(): void;
+  /** Look-ahead scheduler callback: step counts 16ths from start, `when` is ctx time. */
+  onStep(cb: (step: number, when: number) => void): () => void;
+}
+
+/** Instrument 1: a string stretched between the hands. */
+export interface StretchParams {
+  freq: number;          // Hz, already scale-snapped by the caller
+  level: number;         // 0..1
+  tension: number;       // 0..1 -> formant/bite, how stretched
+  brightness: number;    // 0..1 -> filter
+  fm: number;            // 0..1 -> metallic FM amount
+  vibrato: number;       // 0..1
+  unison: number;        // 0..1 -> width / detune
+  pan: number;           // -1..1
+}
+/** Instrument 2: ten fingers = ten partials whose spacing can be stretched. */
+export interface HarmonicParams {
+  root: number;          // Hz
+  partials: ArrayLike<number>; // 10 levels 0..1
+  /** partial n sits at root * n^stretch. 1 = natural harmonics, 0.6..1.6 */
+  stretch: number;
+  level: number; shimmer: number; pan: number;
+}
+/** Instrument 3: freeze recent sound and pull time apart. */
+export interface GrainParams {
+  position: number;      // 0..1 inside the captured buffer (scrub)
+  /** playback speed: 1 = normal, 0 = frozen, negative = reverse */
+  speed: number;
+  pitch: number;         // semitones -24..24
+  size: number;          // grain seconds 0.02..0.4
+  spray: number;         // 0..1 random position scatter
+  level: number;
+}
+export interface FxParams {
+  /** 0..1, 0.5 = open; <0.5 low-pass closes, >0.5 high-pass rises */
+  filter: number;
+  resonance: number; reverb: number; delay: number; crush: number; width: number;
+  /** 0..1 noise riser for build-ups */
+  riser: number;
+}
+
+export type LoopState = 'empty' | 'armed' | 'recording' | 'playing' | 'overdub' | 'muted';
+export interface LoopTrackInfo {
+  state: LoopState; bars: number; volume: number;
+  /** 0..1 playhead inside the loop, or record progress */
+  progress: number;
+  /** 64 peak values 0..1 */
+  peaks: Float32Array;
+  /** current output level 0..1 */
+  level: number;
+}
+export const LOOP_TRACKS = 6;
+export interface Looper {
+  readonly tracks: readonly LoopTrackInfo[];
+  /** New-loop length in bars. */
+  bars: 1 | 2 | 4 | 8;
+  /** empty->armed(starts at next bar, records exactly `bars`, then plays); armed->cancel;
+   *  recording->finish at the next bar; playing->muted; muted->playing (both at the next 16th). */
+  toggle(i: number): void;
+  overdub(i: number): void;
+  clear(i: number): void;
+  /** Reverts the last overdub or clear of that track. */
+  undo(i: number): void;
+  setVolume(i: number, v: number): void;
+  clearAll(): void;
+  update(): void;
+}
+
+export interface Drums {
+  /** Live hit. quantize: snaps to the nearest 16th if that is still ahead, else plays now. */
+  hit(name: DrumName, velocity: number, quantize?: boolean): void;
+  /** 8 lanes x 16 steps, velocity 0..1 (0 = off). Lane order = DRUM_LANES. */
+  readonly pattern: Float32Array[];
+  setStep(lane: number, step: number, velocity: number): void;
+  /** 0..1: fills the pattern with a musical groove of growing density. */
+  generate(density: number, style: number): void;
+  readonly styles: readonly string[];
+  clear(): void;
+  playing: boolean;
+  /** current 16th 0..15 or -1 */
+  readonly step: number;
+  /** UI/visual hook: fired at (about) the audible time of every hit, live or sequenced */
+  onHit(cb: (name: DrumName, velocity: number) => void): () => void;
+}
+export const DRUM_LANES: readonly DrumName[] = ['kick', 'snare', 'hat', 'openHat', 'clap', 'tom', 'rim', 'crash'];
+
+export interface AudioEngine {
+  readonly ctx: AudioContext;
+  readonly ready: boolean;
+  start(): Promise<void>;
+  suspend(): Promise<void>;
+  readonly transport: Transport;
+  readonly drums: Drums;
+  readonly looper: Looper;
+  readonly analysis: AudioAnalysis;
+  /** Continuous control; null = release (natural tail). Smoothed internally, call every frame. */
+  stretch(p: StretchParams | null): void;
+  harmonics(p: HarmonicParams | null): void;
+  grain(p: GrainParams | null): void;
+  /** Freeze the last `seconds` of everything audible (pre-FX) into the grain buffer. Returns 128 peaks for drawing.
+   *  If the recent audio is silent, a built-in rich pad texture is used instead so there is always something to stretch. */
+  captureGrain(seconds?: number): Promise<Float32Array>;
+  /** 8-band EQ on the whole mix (centres 60,150,350,800,1.8k,4k,8k,14k), dB -24..+18. */
+  setBand(index: number, db: number): void;
+  readonly bandGains: Float32Array;
+  /** Shift every frequency of the loop+beat mix by Hz (single-sideband), 0 = off. */
+  setFrequencyShift(hz: number): void;
+  setFx(p: Partial<FxParams>): void;
+  readonly fx: Readonly<FxParams>;
+  /** One-shot impact for "drops". */
+  drop(strength: number): void;
+  /** Record the master to a 16-bit WAV. */
+  startCapture(): void;
+  stopCapture(): Promise<Blob>;
+  readonly capturing: boolean;
+  setVolume(v: number): void;
+  update(dt: number): void;
+}
+
+// ───────────────────────────── music mode ─────────────────────────────
+
+export type InstrumentName = 'stretch' | 'harmonics' | 'time' | 'sculpt' | 'beat';
+export interface MusicMode extends Mode {
+  readonly name: 'music';
+  instrument: InstrumentName;
+  onInstrument(cb: (i: InstrumentName) => void): () => void;
+  /** Short live text for the HUD, e.g. "A3  ·  220 Hz  ·  tension 42%". */
+  readout(): string;
+}
