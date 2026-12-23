@@ -61,6 +61,10 @@ export function patchMaterial<T extends Material>(m: T, u: ModelUniforms): T {
 #include <opaque_fragment>
 gl_FragColor.rgb = jvFront(gl_FragColor.rgb * (1. + .35 * jvGlow));` : /* glsl */`
 #include <opaque_fragment>
+// Only things that glow may bloom: roll reflected light off below white, or every pale CAD part becomes a lamp.
+vec3 jvLit = max(vec3(0.), outgoingLight - totalEmissiveRadiance);
+float jvMax = max(jvLit.r, max(jvLit.g, jvLit.b));
+if (jvMax > .5) gl_FragColor.rgb = jvLit * ((.5 + .42 * (1. - exp((.5 - jvMax) / .42))) / jvMax) + totalEmissiveRadiance;
 float jvRim = pow(1. - saturate(abs(dot(normal, normalize(vViewPosition)))), 3.);
 gl_FragColor.rgb = jvFront(gl_FragColor.rgb + JV_CYAN * jvRim * (.10 + .75 * jvGlow) + JV_CYAN * .02 * jvGlow);`);
   };
@@ -145,9 +149,12 @@ export const hologramMaterial = (u: ModelUniforms) =>
 export const lineMaterial = (u: ModelUniforms, gain: number) =>
   new ShaderMaterial({ uniforms: { ...u, uGain: { value: gain } } as any, vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, ...additive });
 
-/** Lays down depth only, so that the additive hologram shows its nearest surface instead of a sum of all of them. */
+/**
+ * Drawn before the additive hologram: its depth leaves only the nearest surface visible instead of a sum of all of them,
+ * and its dark tint separates the hologram from whatever is behind it.
+ */
 export function depthMaterial(u: ModelUniforms): MeshBasicMaterial {
-  const m = patchMaterial(new MeshBasicMaterial({ colorWrite: false, side: DoubleSide }), u);
+  const m = patchMaterial(new MeshBasicMaterial({ color: 0x010a12, transparent: true, opacity: 0.6, depthWrite: true, side: DoubleSide, fog: false, toneMapped: false }), u);
   m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
   return m;
 }

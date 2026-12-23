@@ -38,6 +38,8 @@ export class PingPong {
   private nodes: AudioNode[] = [];
   private send: GainNode; private fbA: GainNode; private fbB: GainNode; private dA: DelayNode; private dB: DelayNode;
   private bpm = 0;
+  /** Extra send that bypasses the delay amount. */
+  readonly input: GainNode;
   constructor(private ctx: BaseAudioContext, input: AudioNode, output: AudioNode, reverb: AudioNode) {
     const g = (gain: number) => { const n = new GainNode(ctx, { gain }); this.nodes.push(n); return n; };
     const delay = () => { const n = new DelayNode(ctx, { maxDelayTime: 2.5, delayTime: 0.45 }); this.nodes.push(n); return n; };
@@ -45,10 +47,11 @@ export class PingPong {
       const lp = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 4600, Q: 0.3 }), hp = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 220, Q: 0.3 });
       this.nodes.push(lp, hp); return from.connect(lp).connect(hp);
     };
-    this.send = new GainNode(ctx, { gain: 0, channelCount: 1, channelCountMode: 'explicit' }); this.nodes.push(this.send);
+    this.send = new GainNode(ctx, { gain: 0, channelCount: 1, channelCountMode: 'explicit' });
+    this.input = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit' }); this.nodes.push(this.send, this.input);
     this.fbA = g(0.3); this.fbB = g(0.3); this.dA = delay(); this.dB = delay();
     const merge = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); this.nodes.push(merge);
-    input.connect(this.send).connect(this.dA);
+    input.connect(this.send).connect(this.dA); this.input.connect(this.dA);
     const a = tone(this.dA), b = tone(this.dB);
     a.connect(this.fbA).connect(this.dB); b.connect(this.fbB).connect(this.dA);
     // A little crossfeed keeps the echoes from being hard-panned.

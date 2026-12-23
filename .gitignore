@@ -5,4 +5,3 @@ public/vendor/
 *.log
 .claude/
 tests/out/
-shots/

@@ -4,23 +4,27 @@ export const TABLE_SIZE = 4096;
 const HALF_OCTAVES = 20;
 const BASE_HZ = 20;
 
+type Spectrum = (n: number) => number;
+// Bowed (Helmholtz) motion observed at a distance b from the bridge has harmonics sin(pi n b)/n.
+const BOWED: Spectrum[] = [
+  (n) => 1 / n ** 2.1,
+  (n) => (0.35 + 0.65 * Math.abs(Math.sin(Math.PI * n * 0.137)) / 0.42) / n ** 1.15 * (n === 1 ? 1.3 : 1),
+  (n) => (0.25 + Math.abs(Math.sin(Math.PI * n * 0.23))) / n ** 0.85,
+];
+/** Triangle and saw. */
+export const CLASSIC: Spectrum[] = [(n) => (n & 1 ? (n & 2 ? -1 : 1) / (n * n) : 0), (n) => 1 / n];
+
 /**
- * Three string timbres, each stored band-limited per half octave, so the highest harmonic always lies
+ * Periodic waves (three bowed-string timbres unless told otherwise), each stored band-limited per half octave, so the highest harmonic always lies
  * between ~0.33 and 0.47 of the sample rate. The large table keeps interpolation images below -80 dB.
  */
 export class StringTables {
   /** [timbre][mip] */
   readonly tables: Float32Array[][] = [];
-  constructor(sampleRate: number) {
+  constructor(sampleRate: number, spectra: readonly Spectrum[] = BOWED) {
     const N = TABLE_SIZE, sin = new Float64Array(N);
     for (let i = 0; i < N; i++) sin[i] = Math.sin((TAU * i) / N);
-    // Bowed (Helmholtz) motion observed at a distance b from the bridge has harmonics sin(pi n b)/n.
-    const amps: ((n: number) => number)[] = [
-      (n) => 1 / n ** 2.1,
-      (n) => (0.35 + 0.65 * Math.abs(Math.sin(Math.PI * n * 0.137)) / 0.42) / n ** 1.15 * (n === 1 ? 1.3 : 1),
-      (n) => (0.25 + Math.abs(Math.sin(Math.PI * n * 0.23))) / n ** 0.85,
-    ];
-    for (const amp of amps) {
+    for (const amp of spectra) {
       const mips: Float32Array[] = new Array(HALF_OCTAVES);
       const acc = new Float64Array(N);
       let h = 1, scale = 0;

@@ -2,69 +2,74 @@ import { DEFAULT_SETTINGS } from '../core/settings';
 import type { Settings } from '../core/types';
 import { clamp } from '../core/math';
 import { bindGesture } from './airdom';
-import { button, segmented, slider, toggle, type SliderOptions } from './controls';
+import { button, deviceList, segmented, slider, toggle, type SliderOptions } from './controls';
 import { h, setAttr, setClass } from './dom';
-import { icon } from './icons';
+import { createMicList } from './microphone';
 import type { Shell } from './shell';
+import { effectsText } from './soundPanel';
 import { CARD_MM, cardPxFor, inchesFromCard } from './tempo';
 
-type NumKey = 'screenInches' | 'cameraFov' | 'parallax' | 'smoothing' | 'reach' | 'bloom' | 'masterVolume';
+type NumKey = 'screenInches' | 'cameraFov' | 'parallax' | 'smoothing' | 'reach' | 'bloom' | 'masterVolume' | 'cameraDim' | 'effects';
+type FlagKey = 'arMusic' | 'arWorkspace' | 'showCamera' | 'armFx';
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+export const PRIVACY = 'Video and sound never leave this computer.';
 
 export function createSettingsPanel(sh: Shell) {
   const { settings, tracker } = sh.deps;
-  const sliders: [NumKey, ReturnType<typeof slider>][] = [];
+  const sliders: [NumKey, ReturnType<typeof slider>][] = [], flags: [FlagKey, ReturnType<typeof toggle>][] = [];
   const num = (key: NumKey, o: Omit<SliderOptions, 'value' | 'onInput'>) => {
     const s = slider({ ...o, value: settings.value[key], onInput: v => sh.live({ [key]: v }) });
     sliders.push([key, s]);
     return s.el;
   };
+  const flag = (key: FlagKey, label: string, hint: string) => {
+    const t = toggle(label, hint, on => settings.set({ [key]: on }));
+    flags.push([key, t]);
+    return t.el;
+  };
   const quality = segmented('Quality', [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }] as const, v => settings.set({ quality: v }));
-  const armFx = toggle('Arm effects', 'In music mode, raising and stretching your arms adds filter, echo and reverb.', on => settings.set({ armFx: on }));
-  const showCam = toggle('Camera preview', 'Small mirrored picture with your tracked hands.', on => settings.set({ showCamera: on }));
-  const cams = h('div', { class: 'cam-list' });
+  const cams = deviceList({
+    icon: 'camera', none: 'No camera found.', fallback: 'Camera',
+    list: () => tracker.listCameras(), current: () => settings.value.cameraId, changed: () => sh.layoutChanged(),
+    pick(id) { settings.set({ cameraId: id }); void sh.deps.startCamera(id).catch(() => { /* the start screen shows the reason */ }); },
+  });
+  const mics = createMicList(sh);
   const group = (title: string, ...c: Node[]) => h('section', { class: 'group' }, h('h3', {}, title), ...c);
   const scroll = h('div', { class: 'drawer-body', 'data-air': 'scroll' },
-    group('Camera', cams, num('cameraFov', { label: 'Camera view angle', min: 50, max: 110, step: 1, format: v => `${v}°`, hint: 'How wide your webcam sees. Most laptops are 65 to 80.' }), showCam.el),
+    group('Look',
+      flag('arMusic', 'Camera picture in Music', 'You see yourself and play in the air around you.'),
+      flag('arWorkspace', 'Camera picture in Workspace', 'Off: a hologram room that follows your head.'),
+      num('cameraDim', { label: 'Camera dimming', min: 0, max: 1, step: 0.05, format: v => (v === 0 ? 'Natural' : v === 1 ? 'Almost black' : pct(v)) }),
+      num('effects', { label: 'Visual effects', min: 0, max: 1, step: 0.05, format: effectsText, hint: 'From calm, thin lines to a full light show.' }),
+      num('bloom', { label: 'Glow', min: 0, max: 1, step: 0.05, format: pct }),
+      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Quality'), quality.el, h('p', { class: 'hint' }, 'Choose Low or Medium if the picture stutters.'))),
+    group('Camera', cams.el, num('cameraFov', { label: 'Camera view angle', min: 50, max: 110, step: 1, format: v => `${v}°`, hint: 'How wide your webcam sees. Most laptops are 65 to 80.' }),
+      flag('showCamera', 'Small camera preview', 'Shown in the hologram room.')),
+    group('Sound', h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Microphone, for the Voice instrument'), mics.el),
+      num('masterVolume', { label: 'Volume', min: 0, max: 1, step: 0.01, format: pct }),
+      flag('armFx', 'Arm effects', 'Raising and stretching your arms adds filter, echo and reverb.')),
+    group('Hands',
+      num('smoothing', { label: 'Smoothing', min: 0, max: 1, step: 0.05, format: pct, hint: 'Higher is steadier, lower reacts faster.' }),
+      num('reach', { label: 'Reach', min: 0.6, max: 2, step: 0.05, format: v => `${v.toFixed(2)}x`, hint: 'In the hologram room: higher means less hand travel.' })),
     group('Screen and depth',
       num('screenInches', { label: 'Screen size', min: 10, max: 75, step: 0.1, format: v => `${v.toFixed(1)}"`, hint: 'Diagonal of your display. It makes the 3D window effect true to life.' }),
       button({ label: 'Measure with a bank card', class: 'small', onclick: () => sh.calibrate() }),
-      num('parallax', { label: 'Head depth effect', min: 0, max: 2, step: 0.05, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), hint: 'How much the view moves with your head. 1x is physically correct.' })),
-    group('Hands',
-      num('smoothing', { label: 'Smoothing', min: 0, max: 1, step: 0.05, format: pct, hint: 'Higher is steadier, lower reacts faster.' }),
-      num('reach', { label: 'Reach', min: 0.6, max: 2, step: 0.05, format: v => `${v.toFixed(2)}x`, hint: 'Higher means smaller hand movements cross the whole screen.' })),
-    group('Picture',
-      num('bloom', { label: 'Glow', min: 0, max: 1, step: 0.05, format: pct }),
-      h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Quality'), quality.el, h('p', { class: 'hint' }, 'Choose Low or Medium if the picture stutters.'))),
-    group('Sound', num('masterVolume', { label: 'Volume', min: 0, max: 1, step: 0.01, format: pct }), armFx.el),
-    h('div', { class: 'row' }, button({ label: 'Reset settings', class: 'small ghost', onclick: () => {
-      const { seenIntro: _s, cameraId: _c, screenInches: _i, ...rest } = DEFAULT_SETTINGS;
-      settings.set(rest); sh.toast('Settings are back to normal. Camera and screen size were kept.', 'success');
-    } })));
-  const el = h('aside', { class: 'drawer panel-look', 'data-air': 'surface', 'aria-label': 'Settings' },
-    h('header', {}, h('h2', {}, 'Settings'), button({ icon: 'close', title: 'Close settings (Esc)', onclick: () => sh.toggleSettings(false) })), scroll);
+      num('parallax', { label: 'Head depth effect', min: 0, max: 2, step: 0.05, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), hint: 'How much the room moves with your head. 1x is physically correct.' })),
+    h('p', { class: 'hint' }, PRIVACY),
+    button({ label: 'Reset settings', class: 'small ghost', onclick: () => {
+      const { seenIntro: _s, cameraId: _c, micId: _m, screenInches: _i, ...rest } = DEFAULT_SETTINGS;
+      settings.set(rest); sh.toast('Settings are back to normal. Devices and screen size were kept.', 'success');
+    } }));
+  const el = h('aside', { class: 'panel drawer', 'data-air': 'surface', 'aria-label': 'Settings', onopen: () => { cams.fill(); mics.fill(); } },
+    h('header', {}, h('h2', {}, 'Settings'), button({ icon: 'close', title: 'Close settings (Esc)', onclick: () => sh.closePanel() })), scroll);
 
-  function listCams() {
-    cams.replaceChildren(h('p', { class: 'hint' }, 'Looking for cameras...'));
-    tracker.listCameras().then(list => {
-      const current = settings.value.cameraId;
-      cams.replaceChildren(...(list.length ? list.map((c, i) => {
-        const on = c.id === current || (!list.some(x => x.id === current) && i === 0);
-        const b = h('button', { type: 'button', class: `item cam ${on ? 'on' : ''}`, 'data-air': true, html: icon('camera'), onclick: () => {
-          settings.set({ cameraId: c.id });
-          void sh.deps.startCamera(c.id).then(listCams, () => { /* the status shows the reason */ });
-        } }, h('span', { class: 'nm' }, c.label || `Camera ${i + 1}`));
-        return b;
-      }) : [h('p', { class: 'hint' }, 'No camera found.')]));
-      sh.layoutChanged();
-    }, () => cams.replaceChildren(h('p', { class: 'hint' }, 'The camera list is not available.')));
-  }
   function sync(s: Readonly<Settings>) {
     for (const [k, c] of sliders) c.set(s[k]);
-    quality.set(s.quality); armFx.set(s.armFx); showCam.set(s.showCamera);
+    for (const [k, c] of flags) c.set(s[k]);
+    quality.set(s.quality);
   }
   sync(settings.value);
-  return { el, sync, opened: listCams };
+  return { el, sync };
 }
 
 /** Drag the outline until it is as big as a real bank card: that gives the true size of the display. */

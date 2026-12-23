@@ -79,12 +79,28 @@ export function toggle(label: string, hint: string, onChange: (on: boolean) => v
   return { el, set(on: boolean) { setAttr(el, 'aria-checked', String(on)); setClass(el, 'on', on); } };
 }
 
-/** Panel with a header that folds it away. */
-export function panel(title: string, cls: string, ...body: (Node | string | null)[]) {
-  const content = h('div', { class: 'panel-body' }, ...body);
-  const fold = h('button', { type: 'button', class: 'fold', 'data-air': true, 'aria-expanded': 'true', title: `Collapse or expand ${title}`, onclick: () => { fold.blur(); set(!el.classList.contains('folded')); } },
-    h('span', {}, title), h('i', { html: icon('chevron') }));
-  const el = h('section', { class: `panel ${cls}`, 'data-air': 'surface', 'aria-label': title }, fold, content);
-  const set = (folded: boolean) => { setClass(el, 'folded', folded); content.hidden = folded; setAttr(fold, 'aria-expanded', String(!folded)); };
-  return { el, body: content, fold: set };
+/** Icon with a word under it: the building block of the two edge columns. */
+export function tile(ic: IconName, label: string, title: string, onclick: () => void, cls = '') {
+  return button({ icon: ic, label, title, class: `tile ${cls}`, onclick });
+}
+
+/** Pick one of the connected cameras or microphones; call fill() whenever it is shown. */
+export function deviceList(o: {
+  icon: IconName; none: string; fallback: string; list(): Promise<{ id: string; label: string }[]>; current(): string; pick(id: string): void; changed(): void;
+}) {
+  const el = h('div', { class: 'devices' });
+  const say = (t: string) => { el.replaceChildren(h('p', { class: 'hint' }, t)); o.changed(); };
+  function fill() {
+    o.list().then(list => {
+      if (!list.length) { say(o.none); return; }
+      const id = o.current(), known = list.some(x => x.id === id);
+      el.replaceChildren(...list.map((d, i) => {
+        const b = h('button', { type: 'button', class: `item ${known ? (d.id === id ? 'on' : '') : i ? '' : 'on'}`, 'data-air': true, html: icon(o.icon), onclick: () => { b.blur(); o.pick(d.id); fill(); } },
+          h('span', {}, d.label || `${o.fallback} ${i + 1}`));
+        return b;
+      }));
+      o.changed();
+    }, () => say(o.none));
+  }
+  return { el, fill };
 }

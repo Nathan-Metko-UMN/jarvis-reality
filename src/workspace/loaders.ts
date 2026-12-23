@@ -13,6 +13,7 @@ import dracoJs from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?ur
 import dracoWasm from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url';
 import basisJs from 'three/examples/jsm/libs/basis/basis_transcoder.js?url';
 import basisWasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url';
+import embindShim from './embind-shim.js?raw';
 import { CadImporter, cadToObject } from './cad';
 import { type FileSet, LoadError, baseName, formatOf } from './files';
 import type { GeometryClient } from './geometry-client';
@@ -46,6 +47,7 @@ export class ModelLoader {
   private readonly cad = new CadImporter();
   private draco: DRACOLoader | null = null;
   private ktx2: KTX2Loader | null = null;
+  private basisUrl: string | null = null;
   /** resolver of the load in progress, for the shared decoders (loads run one after another) */
   private resolve: (url: string) => string = (u) => u;
 
@@ -127,8 +129,9 @@ export class ModelLoader {
     const io = this.manager(file, set);
     this.resolve = io.resolve;
     try {
-      const loader = new GLTFLoader(io.manager).setDRACOLoader(this.dracoLoader()).setMeshoptDecoder(MeshoptDecoder);
-      if (this.renderer) loader.setKTX2Loader(this.ktx2Loader(this.renderer));
+      const loader = new GLTFLoader(io.manager).setMeshoptDecoder(MeshoptDecoder), used = new Set(json.extensionsUsed as string[] | undefined);
+      if (used.has('KHR_draco_mesh_compression')) loader.setDRACOLoader(this.dracoLoader());
+      if (used.has('KHR_texture_basisu') && this.renderer) loader.setKTX2Loader(await this.ktx2Loader(this.renderer));
       let gltf: GLTF;
       try { gltf = await loader.parseAsync(data, HERE); }
       catch (e) {
@@ -197,8 +200,9 @@ export class ModelLoader {
       .setDecoderPath({ js: absolute(dracoJs), wasm: absolute(dracoWasm) } as never).setWorkerLimit(2));
   }
 
-  private ktx2Loader(renderer: WebGLRenderer): KTX2Loader {
-    return (this.ktx2 ??= new KTX2Loader(this.decoderManager({ 'basis_transcoder.js': basisJs, 'basis_transcoder.wasm': basisWasm }))
+  private async ktx2Loader(renderer: WebGLRenderer): Promise<KTX2Loader> {
+    this.basisUrl ??= URL.createObjectURL(new Blob([embindShim, await (await fetch(basisJs)).text()], { type: 'text/javascript' }));
+    return (this.ktx2 ??= new KTX2Loader(this.decoderManager({ 'basis_transcoder.js': this.basisUrl, 'basis_transcoder.wasm': basisWasm }))
       .setTranscoderPath('./').setWorkerLimit(2).detectSupport(renderer));
   }
 
@@ -208,6 +212,8 @@ export class ModelLoader {
     this.cad.stop();
     this.draco?.dispose(); this.draco = null;
     this.ktx2?.dispose(); this.ktx2 = null;
+    if (this.basisUrl) URL.revokeObjectURL(this.basisUrl);
+    this.basisUrl = null;
   }
 }
 

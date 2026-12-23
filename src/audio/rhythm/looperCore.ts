@@ -465,6 +465,7 @@ export class LooperCore {
   latency = 0;
   /** first frame not yet rendered */
   now = 0;
+  private synced = false; private off = 0; private offCount = 0;
   readonly bufL = new Float32Array(BLOCK); readonly bufR = new Float32Array(BLOCK); readonly env = new Float32Array(BLOCK);
   readonly volCoef: number; readonly levelDecay: number;
   private readonly audible = new Float32Array(BLOCK);
@@ -539,8 +540,25 @@ export class LooperCore {
     for (const t of this.tracks) t.tempo(f, beat, spb);
   }
 
+  /**
+   * Turns the host's frame counter into one that can be relied on. Chromium now and then repeats a value of
+   * `currentFrame` for one render quantum although time went on; following it would shift a whole block of
+   * audio. A deviation is only believed when it lasts.
+   */
+  private follow(host: number): number {
+    if (!this.synced || host === this.now) { this.synced = true; this.offCount = 0; return host; }
+    const off = host - this.now;
+    if (off !== this.off) { this.off = off; this.offCount = 0; }
+    if (++this.offCount < 8) return this.now;
+    this.offCount = 0;
+    return host;
+  }
+  /** Before the first block there is no own frame count yet. */
+  seek(host: number): void { if (!this.synced) this.now = host; }
+
   /** Renders n frames (n <= 128) starting at absolute frame `f`. Outputs are overwritten. */
   process(inL: Float32Array, inR: Float32Array, outL: Float32Array, outR: Float32Array, n: number, f: number): void {
+    f = this.follow(f);
     this.now = f;
     outL.fill(0); outR.fill(0);
     let at = 0;

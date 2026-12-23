@@ -1,25 +1,32 @@
 import type {
-  AudioEngine, DrumName, Drums, FxParams, GrainParams, HarmonicParams, Looper, LoopTrackInfo, StretchParams, Transport,
+  AudioEngine, ChordParams, DrumName, Drums, FxParams, GrainParams, HarmonicParams, Looper, LoopTrackInfo, Side, StretchParams, Transport,
 } from '../../core/types';
 import { LOOP_TRACKS } from '../../core/types';
 import { createDrums, createLooper, createTransport, loadRhythmWorklets } from '../rhythm';
+import { createVoiceInput, loadVoiceWorklets, type VoiceInputExt } from '../voice';
 import { Analyser } from './analysis';
 import { WavFile, grainFrom, renderPad } from './capture';
 import { grainTransfers, peaksOf, type GrainBuffer } from './dsp/grainbuffer';
+import { CHORD_NOTES } from './dsp/chord';
 import { PARTIALS } from './dsp/harmonics';
 import { glide, put, safe } from './params';
 import { Impact, PingPong, Reverb } from './space';
+import type { PluckMessage } from './engine.worklet';
 import workletUrl from './engine.worklet.ts?worker&url';
 
 export const EQ_HZ = [60, 150, 350, 800, 1800, 4000, 8000, 14000] as const;
 const EQ_Q = [0.8, 1, 1.05, 1.1, 1.1, 1.1, 1.1, 0.8];
 const PARTIAL_KEYS = Array.from({ length: PARTIALS }, (_, i) => 'p' + i);
-const DEFAULT_FX: FxParams = { filter: 0.5, resonance: 0.15, reverb: 0.28, delay: 0.12, crush: 0, width: 0.4, riser: 0 };
+/** How many plucks can be told apart later on: far more than the polyphony, as short ones make room for long ones. */
+const RECENT = 256;
+const CHORD_KEYS = ['level', 'brightness', 'attack', 'motion', 'pan'];
+const DEFAULT_FX: FxParams = { filter: 0.5, resonance: 0.1, reverb: 0.22, delay: 0.08, crush: 0, width: 0.4, riser: 0 };
 
 export interface JarvisAudioEngine extends AudioEngine {
   /** Where the granular voice is reading, 0..1 inside the captured buffer. */
   readonly grainPlayhead: number;
   readonly looper: Looper & { latencyCompensation: number };
+  readonly voice: VoiceInputExt;
   dispose(): Promise<void>;
 }
 
@@ -58,16 +65,21 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
   const g = (gain = 1) => new GainNode(ctx, { gain });
 
   // instruments -> pads ─┬─> padDuck ─┐
+  // plucks, microphone ──┤            │
   // live drums ──────────┼────────────┼─> mix ─> mixDuck ─> EQ ─> crusher ─> fxBus ─> (dry, reverb, delay) ─> strip ─> limiter ─> volume
   //                      └─> playBus (looper input)
   // loops ─> loopDuck ─┬─> shifter ─> mix          riser, impact ─> fxBus
   // sequencer ─────────┘
-  const pads = g(0.62), padDuck = g(), liveDrums = g(), playBus = g(), loopBus = g(), loopDuck = g(), beatBus = g();
+  const pads = g(0.62), padDuck = g(), solo = g(), liveDrums = g(0.82), playBus = g(), loopBus = g(), loopDuck = g(), beatBus = g(0.82);
   const toShift = g(), mix = g(), mixDuck = g(), fxBus = g(), dry = g(), wet = g(), volume = g(0.64);
   pads.connect(padDuck).connect(mix); pads.connect(playBus);
+  solo.connect(mix); solo.connect(playBus);
   liveDrums.connect(mix); liveDrums.connect(playBus);
   loopBus.connect(loopDuck).connect(toShift); beatBus.connect(toShift);
   mix.connect(mixDuck); fxBus.connect(dry).connect(wet); volume.connect(ctx.destination);
+
+  // Touches no device and needs no worklet until its own start(), so it exists from the beginning.
+  const voiceReverb = g(), voiceDelay = g(), voice = createVoiceInput(ctx as AudioContext, solo, voiceReverb, voiceDelay);
 
   const eq = EQ_HZ.map((frequency, i) => {
     const f = new BiquadFilterNode(ctx, { type: 'peaking', frequency, Q: EQ_Q[i], gain: 0 });
@@ -86,6 +98,7 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
   const bandGains = new Float32Array(EQ_HZ.length);
 
   interface Nodes {
+    pluck: AudioWorkletNode; chordL: AudioWorkletNode; chordR: AudioWorkletNode;
     stretch: AudioWorkletNode; harm: AudioWorkletNode; grain: AudioWorkletNode; shift: AudioWorkletNode; crush: AudioWorkletNode;
     strip: AudioWorkletNode; riser: AudioWorkletNode; limiter: AudioWorkletNode; ring: AudioWorkletNode; wav: AudioWorkletNode;
     reverb: Reverb; delay: PingPong; impact: Impact;
@@ -94,6 +107,11 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
   let vol = 0.8, shiftHz = 0, root = 110, playhead = 0;
   let pendingGrain: GrainBuffer | null = null, hasGrain = false;
   let lastStretch: StretchParams | null = null, lastHarm: HarmonicParams | null = null, lastGrain: GrainParams | null = null;
+  /** The latest plucks, so that bends which change nothing are not sent every frame. The worklet ignores dead ids. */
+  const rungId = new Float64Array(RECENT), rungHz = new Float64Array(RECENT); let pluckId = 0;
+  const tellPluck = (m: PluckMessage) => n?.pluck.port.postMessage(m);
+  interface Chord { p: ChordParams | null; held: boolean; sent: number[] }
+  const chords: Record<Side, Chord> = { left: { p: null, held: false, sent: [] }, right: { p: null, held: false, sent: [] } };
   let wav: { file: WavFile; done: (b: Blob) => void; result: Promise<Blob> } | null = null;
   const freezes = new Map<number, (r: { n: number; l: Float32Array; r: Float32Array }) => void>();
   let freezeId = 0;
@@ -107,12 +125,15 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
     const stretch = make('jr-stretch', 0), harm = make('jr-harmonics', 0), grain = make('jr-grain', 0), riser = make('jr-riser', 0);
     const shift = make('jr-shift', 1), crush = make('jr-crush', 1), strip = make('jr-strip', 1), limiter = make('jr-limiter', 1);
     const ring = make('jr-ring', 1), wavNode = make('jr-wav', 1);
-    for (const v of [stretch, harm, grain]) v.connect(pads);
+    const pluck = make('jr-pluck', 0), chordL = make('jr-chord', 0), chordR = make('jr-chord', 0);
+    for (const v of [stretch, harm, grain, chordL, chordR]) v.connect(pads);
+    pluck.connect(g(0.8)).connect(solo); // headroom: hard low strings only just touch the limiter
     toShift.connect(shift).connect(mix);
     mix.connect(ring).connect(ctx.destination); // silent output, connected only so it is pulled
     eq[eq.length - 1].connect(crush).connect(fxBus);
     riser.connect(fxBus);
     const reverb = new Reverb(ctx, fxBus, wet), delay = new PingPong(ctx, fxBus, wet, reverb.input);
+    voiceReverb.connect(reverb.input); voiceDelay.connect(delay.input);
     wet.connect(strip).connect(limiter).connect(tap).connect(volume);
     tap.connect(wavNode).connect(ctx.destination);
 
@@ -123,12 +144,12 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
       if (e.data instanceof Int16Array) wav.file.add(e.data);
       else { const w = wav; wav = null; w.done(w.file.finish(ctx.sampleRate)); }
     };
-    return { stretch, harm, grain, shift, crush, strip, riser, limiter, ring, wav: wavNode, reverb, delay, impact: new Impact(ctx, fxBus) };
+    return { pluck, chordL, chordR, stretch, harm, grain, shift, crush, strip, riser, limiter, ring, wav: wavNode, reverb, delay, impact: new Impact(ctx, fxBus) };
   }
 
   const P = (w: AudioWorkletNode, k: string) => w.parameters.get(k)!;
   /** AudioParamMap lookups by string every frame are avoidable garbage: resolve them once. */
-  interface Fast { s: Record<keyof StretchParams | 'gate', AudioParam>; h: Record<string, AudioParam>; hp: AudioParam[]; g: Record<keyof GrainParams | 'gate', AudioParam> }
+  interface Fast { s: Record<keyof StretchParams | 'gate', AudioParam>; h: Record<string, AudioParam>; hp: AudioParam[]; g: Record<keyof GrainParams | 'gate', AudioParam>; c: Record<Side, Record<'level' | 'brightness' | 'attack' | 'motion' | 'pan', AudioParam>> }
   let fast: Fast | null = null;
   const pick = (w: AudioWorkletNode, keys: string[]) => Object.fromEntries(keys.map((k) => [k, P(w, k)])) as any;
 
@@ -147,7 +168,7 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
     p.setTargetAtTime(depth, t, 0.007); p.setTargetAtTime(1, t + hold, tau);
   };
   const pump = (v: number, t: number) => {
-    const d = safe(v, 0, 1, 0.8); duck(padDuck.gain, t, 1 - 0.42 * d, 0.045, 0.1); duck(loopDuck.gain, t, 1 - 0.2 * d, 0.04, 0.08);
+    const d = safe(v, 0, 1, 0.8); duck(padDuck.gain, t, 1 - 0.3 * d, 0.045, 0.1); duck(loopDuck.gain, t, 1 - 0.15 * d, 0.04, 0.08);
   };
   // onHit fires when a hit is HEARD, i.e. one output latency too late to duck under it. Sequenced kicks are
   // known in advance, so those are ducked sample-accurately from the step clock; onHit covers played ones.
@@ -175,17 +196,23 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
     if (disposed) return;
     wantRunning = true;
     starting ??= (async () => {
-      await Promise.all([ctx.audioWorklet.addModule(workletUrl), loadRhythmWorklets(ctx as AudioContext)]);
+      await Promise.all([
+        ctx.audioWorklet.addModule(workletUrl), loadRhythmWorklets(ctx as AudioContext),
+        // Only a head start for the microphone: without it everything else must still play.
+        loadVoiceWorklets(ctx).catch((e) => console.error('voice', e)),
+      ]);
       if (disposed) return;
-      n = build();
+      n ??= build(); // a retry after a failed start must not wire the graph twice
       fast = {
         s: pick(n.stretch, ['gate', 'freq', 'level', 'tension', 'brightness', 'fm', 'vibrato', 'unison', 'pan']),
         h: pick(n.harm, ['gate', 'root', 'stretch', 'level', 'shimmer', 'pan']), hp: PARTIAL_KEYS.map((k) => P(n!.harm, k)),
         g: pick(n.grain, ['gate', 'position', 'speed', 'pitch', 'size', 'spray', 'level']),
+        c: { left: pick(n.chordL, CHORD_KEYS), right: pick(n.chordR, CHORD_KEYS) },
       };
       looper.attach(createLooper(ctx as AudioContext, playBus, loopBus, transport));
       applyFx(); n.delay.tempo(transport.bpm); put(P(n.shift, 'hz'), shiftHz);
       engine.stretch(lastStretch); engine.harmonics(lastHarm); engine.grain(lastGrain);
+      engine.chord('left', chords.left.p); engine.chord('right', chords.right.p);
       if (pendingGrain) { setGrainBuffer(pendingGrain); pendingGrain = null; }
       else if (!hasGrain) renderPad(root, ctx.sampleRate).then((b) => { if (!hasGrain && !disposed) setGrainBuffer(b); }).catch((e) => console.warn('pad', e));
       if (!transport.running) transport.start();
@@ -200,7 +227,7 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
     get ready() { return n !== null; },
     start,
     async suspend() { wantRunning = false; if (live && live.state === 'running') await live.suspend(); },
-    transport, drums, looper, analysis: analyser.out, bandGains, fx,
+    transport, drums, looper, voice, analysis: analyser.out, bandGains, fx,
     get grainPlayhead() { return playhead; },
 
     stretch(p) {
@@ -225,6 +252,38 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
       const q = fast.g; if (!p) { put(q.gate, 0); return; }
       put(q.position, safe(p.position, 0, 1, 0.5)); put(q.speed, safe(p.speed, -4, 4, 1)); put(q.pitch, safe(p.pitch, -24, 24, 0));
       put(q.size, safe(p.size, 0.02, 0.4, 0.1)); put(q.spray, safe(p.spray, 0, 1, 0)); put(q.level, safe(p.level, 0, 1, 0)); put(q.gate, 1);
+    },
+
+    pluck(p) {
+      // A sleeping context would collect plucks and fire them all at once on waking.
+      if (!n || (live && live.state !== 'running')) return 0;
+      const id = ++pluckId, freq = safe(p.freq, 20, 3500, 220);
+      root = freq; rungId[id % RECENT] = id; rungHz[id % RECENT] = freq;
+      tellPluck({ t: 'pluck', id, freq, velocity: safe(p.velocity, 0, 1, 0.7), position: safe(p.position, 0, 1, 0.6), tone: safe(p.tone, 0, 1, 0.3), pan: safe(p.pan, -1, 1, 0), decay: safe(p.decay, 0.3, 12, 4) });
+      return id;
+    },
+    bendPluck(id, freq) {
+      const k = id % RECENT, f = safe(freq, 20, 3500, 0);
+      if (!(id > 0) || rungId[k] !== id || !f || Math.abs(f / rungHz[k] - 1) < 1e-5) return;
+      rungHz[k] = f; tellPluck({ t: 'bend', id, freq: f });
+    },
+    mutePluck(id) {
+      const k = id % RECENT;
+      if (id > 0 && rungId[k] === id) { rungId[k] = 0; tellPluck({ t: 'mute', id }); }
+    },
+    chord(hand, p) {
+      const c = chords[hand]; c.p = p; if (!fast || !n) return;
+      const { port } = hand === 'left' ? n.chordL : n.chordR;
+      const size = p ? Math.min(CHORD_NOTES, p.notes.length) : 0;
+      if (!p || !size) { if (c.held) { c.held = false; port.postMessage(null); } return; }
+      const q = fast.c[hand];
+      put(q.level, safe(p.level, 0, 1, 0)); put(q.brightness, safe(p.brightness, 0, 1, 0.5)); put(q.attack, safe(p.attack, 0, 1, 0));
+      put(q.motion, safe(p.motion, 0, 1, 0.3)); put(q.pan, safe(p.pan, -1, 1, 0));
+      let same = c.held && c.sent.length === size;
+      for (let i = 0; same && i < size; i++) same = c.sent[i] === p.notes[i];
+      if (same) return;
+      c.held = true; c.sent.length = size; for (let i = 0; i < size; i++) c.sent[i] = p.notes[i];
+      port.postMessage(c.sent);
     },
 
     async captureGrain(seconds = 4) {
@@ -291,7 +350,7 @@ export function createEngineOn(ctx: BaseAudioContext): JarvisAudioEngine {
       if (disposed) return;
       disposed = true; wantRunning = false;
       live?.removeEventListener('statechange', wake); for (const e of events) globalThis.removeEventListener?.(e, wake, true);
-      offHit(); offStep(); transport.stop(); looper.real?.dispose?.(); drums.dispose?.(); transport.dispose?.();
+      offHit(); offStep(); voice.dispose(); transport.stop(); looper.real?.dispose?.(); drums.dispose?.(); transport.dispose?.();
       if (n) { for (const v of Object.values(n)) if (v instanceof AudioWorkletNode) { v.disconnect(); v.port.close(); } n.reverb.dispose(); n.delay.dispose(); }
       analyser.dispose(); n = null; fast = null;
       if (live && live.state !== 'closed') await live.close();

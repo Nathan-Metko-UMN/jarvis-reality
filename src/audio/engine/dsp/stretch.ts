@@ -86,6 +86,8 @@ export class StretchVoice {
     const uni = this.uni.step(gate ? clampN(c.unison, 0, 1) : this.uni.y, k);
     const pan = this.pan.step(gate ? clampN(c.pan, -1, 1) : this.pan.y, k);
     const lvl = clampN(c.level, 0, 1);
+    // The string sings through most of its travel and only bites near the end.
+    const bite = tension * tension * (0.55 + 0.45 * tension);
     const amp = this.amp.step(gate ? lvl * (0.35 + 0.65 * lvl) : 0, gate ? smoothK(0.014, sr, m) : smoothK(0.13, sr, m));
 
     this.lfo += (5.1 + 0.5 * tension) * m / sr; if (this.lfo >= 1) this.lfo -= 1;
@@ -95,7 +97,7 @@ export class StretchVoice {
     const settle = this.settleMul * this.settleDepth * Math.exp(-this.settleT / 0.24) * sine(this.settleT * 6.2);
     const f = 2 ** (this.pitch.y + wob * vib * vib * 0.035 + settle);
 
-    const cents = (3 + 21 * uni) / 1200, side = 0.25 + 0.55 * uni;
+    const cents = (3 + 14 * uni) / 1200, side = 0.25 + 0.55 * uni;
     const norm = 1 / Math.sqrt(1 + 4 * side * side);
     const inc0 = f / sr;
     for (let v = 0; v < VOICES; v++) {
@@ -105,7 +107,7 @@ export class StretchVoice {
     }
 
     // Timbre morph silk -> bowed -> bite
-    const morph = clampN(0.35 + 0.35 * bright + 1.3 * tension, 0, 1.999), ti = morph | 0, tf = morph - ti;
+    const morph = clampN(0.3 + 0.3 * bright + 1.4 * bite, 0, 1.999), ti = morph | 0, tf = morph - ti;
     // Glides cross table levels; fade between them (about 6 ms) so the top harmonics never switch.
     const wantMip = StringTables.mip(f * 1.02);
     if (this.mipMix >= 1 && wantMip !== this.mip) { this.oldMip = this.mip; this.mip = wantMip; this.mipMix = 0; }
@@ -114,7 +116,7 @@ export class StretchVoice {
 
     const low = clampN((f / 220) ** -0.28, 0.45, 1.35);
     const oscTo = amp * low, dOsc = (oscTo - this.oscAmp) * kr;
-    const noiseTo = amp * (0.012 + 0.05 * tension), dNoise = (noiseTo - this.noiseAmp) * kr;
+    const noiseTo = amp * (0.006 + 0.05 * bite), dNoise = (noiseTo - this.noiseAmp) * kr;
     const subTo = amp * 0.3 * clampN(1.4 - f / 700, 0, 1) * clampN((f - 45) / 30, 0, 1), dSub = (subTo - this.subGain) * kr;
 
     // FM index is capped so that Carson's bandwidth stays below Nyquist.
@@ -122,16 +124,16 @@ export class StretchVoice {
     const idxTo = Math.min(fm * (0.8 + 3.2 * fm), Math.max(0, room)), dIdx = (idxTo - this.fmIndex) * kr;
     const fmTo = room > 0 ? oscTo * Math.min(1, fm * 1.6) * 0.34 : 0, dFm = (fmTo - this.fmGain) * kr;
 
-    const track = f * 2 ** (0.9 + 4.4 * bright + 1.1 * tension) * (0.75 + 0.25 * Math.min(1, amp * 3)) * (1 + 0.12 * vib * wob);
-    const cutoff = clampN(track, 160, Math.min(17000, sr * 0.42));
-    const q = 0.72 + 0.7 * tension;
+    const track = f * 2 ** (1.2 + 3.6 * bright + 1.3 * bite) * (0.75 + 0.25 * Math.min(1, amp * 3)) * (1 + 0.12 * vib * wob);
+    const cutoff = clampN(track, 160, Math.min(13000, sr * 0.42));
+    const q = 0.7 + 0.6 * bite;
     this.lpL.set(cutoff, q, sr); this.lpR.set(cutoff * 1.015, q, sr);
     const f1 = 430 + 620 * tension, f2 = 980 + 1750 * tension;
     this.f1L.set(f1, 4, sr); this.f1R.set(f1 * 1.03, 4, sr);
     this.f2L.set(f2 * 1.02, 5, sr); this.f2R.set(f2, 5, sr);
-    const formTo = tension * (0.35 + 0.95 * tension), dForm = (formTo - this.formGain) * kr;
-    const driveTo = 1 + 2.4 * tension * tension, dDrive = (driveTo - this.drive) * kr;
-    const outTo = 0.82 / (1 + 0.55 * tension), dOut = (outTo - this.out) * kr;
+    const formTo = 0.22 + 0.95 * bite, dForm = (formTo - this.formGain) * kr;
+    const driveTo = 1 + 2.2 * bite * bite, dDrive = (driveTo - this.drive) * kr;
+    const outTo = 0.8 / (1 + 0.6 * bite), dOut = (outTo - this.out) * kr;
     const th = (pan + 1) * Math.PI / 4;
     const plTo = Math.cos(th) * Math.SQRT2, prTo = Math.sin(th) * Math.SQRT2;
     const dPl = (plTo - this.panL) * kr, dPr = (prTo - this.panR) * kr;

@@ -1,7 +1,6 @@
-import type * as THREE from 'three';
-import type { AudioEngine, FrameContext, ScreenInfo, Vec3, World } from '../core/types';
+import type { AudioEngine, FrameContext, InstrumentName, ScreenInfo, Vec3 } from '../core/types';
 import type { HandInput } from './machines';
-import type { Painter } from './gfx';
+import type { Painter } from './paint';
 
 /** Everything an instrument needs for one frame. One mutable instance, reused. */
 export interface MusicFrame {
@@ -9,38 +8,35 @@ export interface MusicFrame {
   L: HandInput; R: HandInput; hands: readonly [HandInput, HandInput];
   /** effective (parallax-scaled) eye: what the user actually sees things from */
   eye: Vec3;
-  paint: Painter; audio: AudioEngine; world: World;
+  paint: Painter; audio: AudioEngine;
   /** 0..1 fade-in after an instrument switch */
   fade: number;
-  /** 0..1 fade-in of what stays across instruments (loop box) */
-  fade2: number;
 }
 export interface Instrument {
-  readonly root: THREE.Group;
-  readonly title: string;
+  /** One plain sentence: how to start. */
   readonly hint: string;
-  /** True while a user is making sound with it (the hint hides). */
-  readonly playing: boolean;
-  enter(): void;
+  /** The instrument was just opened (or the mode entered with it). */
+  enter(audio: AudioEngine): void;
   /** Let go of every held voice and gesture. Called on switch and exit. */
   release(audio: AudioEngine): void;
   update(f: MusicFrame): void;
   readout(): string;
-  dispose(): void;
+  /** Raised arms may start the build-up now: nothing here depends on the height of the hands. */
+  readonly armsFree: boolean;
+  dispose?(): void;
+}
+export const TITLE: Record<InstrumentName, string> = {
+  strings: 'Strings', chords: 'Chords', stretch: 'Stretch', voice: 'Voice', time: 'Time', beat: 'Beat', harmonics: 'Harmonics', sculpt: 'Sculpt',
+};
+/** Space (fraction of the window height) at the lower edge that belongs to the host's controls. */
+export const LOWER_EDGE = 0.17;
+/** the same for its columns at the left and the right (fraction of the width) */
+export const SIDE_EDGE = 0.09;
+/** Formats a number only when it changed, so labels cost nothing per frame. */
+export class Label {
+  text = '';
+  private key = NaN;
+  constructor(private readonly format: (v: number) => string) {}
+  set(v: number): string { if (v !== this.key) { this.key = v; this.text = this.format(v); } return this.text; }
 }
 export const v3 = (x = 0, y = 0, z = 0): Vec3 => ({ x, y, z });
-export const copy3 = (o: Vec3, p: Vec3): void => { o.x = p.x; o.y = p.y; o.z = p.z; };
-export const lerp3 = (o: Vec3, p: Vec3, k: number): void => { o.x += (p.x - o.x) * k; o.y += (p.y - o.y) * k; o.z += (p.z - o.z) * k; };
-export const rnd = (a: number): number => (Math.random() * 2 - 1) * a;
-/** Strip of `seg` quads: position.x runs 0..1 along it, position.y is -1 / +1 across. */
-export function stripGeometry(T: typeof THREE, seg: number, instances: number): THREE.InstancedBufferGeometry {
-  const g = new T.InstancedBufferGeometry(), pos = new Float32Array((seg + 1) * 6), idx: number[] = [];
-  for (let i = 0; i <= seg; i++) {
-    pos.set([i / seg, -1, 0, i / seg, 1, 0], i * 6);
-    if (i < seg) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-  }
-  g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setIndex(idx);
-  g.setAttribute('aI', new T.InstancedBufferAttribute(Float32Array.from({ length: instances }, (_, i) => i), 1));
-  g.instanceCount = instances;
-  return g;
-}

@@ -14,7 +14,7 @@ class LooperProcessor extends AudioWorkletProcessor {
     super();
     this.port.onmessage = (e: MessageEvent<LooperCommand>) => {
       if (e.data.t === 'dispose') { this.alive = false; return; }
-      this.core.now = Math.max(this.core.now, currentFrame);
+      this.core.seek(currentFrame);
       this.core.handle(e.data);
     };
   }

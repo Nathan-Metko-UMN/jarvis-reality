@@ -3,6 +3,7 @@
  * Pure logic (no DOM) so it can be tested exactly; airdom.ts binds it to elements.
  */
 import type { Side } from '../core/types';
+import { damp } from '../core/math';
 
 export type AirKind = 'button' | 'drag' | 'scroll' | 'surface';
 export interface AirTarget {
@@ -14,8 +15,10 @@ export interface AirTarget {
 }
 export interface AirHand {
   present: boolean; appeared: boolean;
-  /** pixels */
+  /** The point between thumb and index tip, pixels. */
   x: number; y: number;
+  /** Palm centre, pixels. */
+  palmX: number; palmY: number;
   down: boolean; pressed: boolean;
   strength: number;
   /** middle-finger pinch edge */
@@ -61,29 +64,39 @@ export class AirPointer {
   private scroller: object | null = null;
   private startY = 0;
   private lastY = 0;
+  /** Where the hand really aims, px: the cursor, without the drift of a closing pinch. */
+  x = 0;
+  y = 0;
+  /** Strength of the relaxed hand: follows openings at once and slow changes of posture gradually. */
+  private open = 0;
+  private closing = false;
+  private peak = 0;
+  /** Last sample before the fingers began to close. */
+  private calm = { x: 0, y: 0, palmX: 0, palmY: 0 };
 
   constructor(readonly side: Side, private host: AirHost) {}
 
   step(hand: AirHand, targets: readonly AirTarget[], dt: number, opt: AirOptions, isTaken: (key: object) => boolean) {
     if (!hand.present) { this.reset(); return; }
+    this.aim(hand, dt);
     if (hand.appeared && hand.down) { this.finish(true); this.phase = 'blocked'; }
 
     if (this.phase !== 'free') {
-      if (hand.down) { this.hold(hand); return; }
+      if (hand.down) { this.hold(); return; }
       this.finish(false);
     }
 
-    const hit = this.pick(hand, targets, opt.snap);
+    const hit = this.pick(targets, opt.snap);
     if (hit?.key !== this.hover?.key) this.hoverTime = 0; else if (hit) this.hoverTime += dt;
     this.hover = hit;
-    const settled = !!hit && this.hoverTime >= HOVER_DELAY;
-    const control = settled && (hit.kind === 'button' || hit.kind === 'drag') ? hit : null;
+    const settled = hit !== null && this.hoverTime >= HOVER_DELAY;
+    const control = settled && (hit?.kind === 'button' || hit?.kind === 'drag') ? hit : null;
     this.show(control?.key ?? null);
 
     if (hand.down) {
       if (!hand.pressed || !settled) this.block();
       else if (opt.mute) this.phase = 'held';
-      else this.press(hand, hit!, isTaken);
+      else this.press(hit!, isTaken);
     } else if (hand.middle && control && !opt.mute) this.host.middle(this.side, control.key);
     this.capture = this.phase === 'free' ? settled : this.phase !== 'blocked';
   }
@@ -95,31 +108,51 @@ export class AirPointer {
     this.hover = null; this.hoverTime = 0; this.nearest = Infinity; this.capture = false;
   }
 
-  private press(hand: AirHand, t: AirTarget, isTaken: (key: object) => boolean) {
-    this.startY = this.lastY = hand.y;
+  /**
+   * The cursor sits between two finger tips, so closing them drags it by up to 100 px, and a slow pinch does so over
+   * a second or more. From the moment the fingers start to close until they open again the aim follows the palm instead.
+   */
+  private aim(hand: AirHand, dt: number) {
+    const s = hand.strength, c = this.calm;
+    if (hand.appeared) { this.open = s; this.closing = false; }
+    this.open += (s - this.open) * (s < this.open ? 1 : damp(0.6, dt));
+    const rise = s - this.open;
+    if (this.closing) {
+      this.peak = Math.max(this.peak, s);
+      if (!hand.down && (s < this.peak - 0.15 || rise < 0.04)) this.closing = false;
+    } else if (!hand.appeared && (hand.pressed || rise > 0.08)) { this.closing = true; this.peak = s; }
+    if (this.closing) { this.x = c.x + hand.palmX - c.palmX; this.y = c.y + hand.palmY - c.palmY; return; }
+    this.x = hand.x; this.y = hand.y;
+    if (rise < 0.04) { c.x = hand.x; c.y = hand.y; c.palmX = hand.palmX; c.palmY = hand.palmY; }
+  }
+
+  private press(t: AirTarget, isTaken: (key: object) => boolean) {
+    const { x, y } = this;
+    this.startY = this.lastY = y;
     this.scroller = t.kind === 'scroll' ? t.key : t.scroller;
     if (t.kind === 'surface' || (t.kind === 'drag' && isTaken(t.key))) { this.phase = 'held'; return; }
     if (t.kind === 'scroll') { this.phase = 'scroll'; return; }
     this.active = t.key;
-    this.host.press(this.side, t.key, hand.x, hand.y);
-    if (t.kind === 'drag') { this.phase = 'drag'; this.host.dragStart(this.side, t.key, hand.x, hand.y); }
+    this.host.press(this.side, t.key, x, y);
+    if (t.kind === 'drag') { this.phase = 'drag'; this.host.dragStart(this.side, t.key, x, y); }
     // Inside a scrolling list the press may still become a scroll, so the click waits for the release.
     else if (this.scroller) this.phase = 'pending';
     else { this.phase = 'held'; this.host.click(this.side, t.key); }
   }
 
-  private hold(hand: AirHand) {
+  private hold() {
     if (this.phase === 'blocked') { this.capture = false; return; }
     this.capture = true;
     if (this.active && (this.phase === 'drag' || this.phase === 'pending') && !this.host.alive(this.active)) {
       this.finish(true); this.phase = 'held'; return;
     }
-    if (this.phase === 'drag') this.host.dragMove(this.side, this.active!, hand.x, hand.y);
-    else if (this.phase === 'pending' && Math.abs(hand.y - this.startY) > SCROLL_START) {
-      this.phase = 'scroll'; this.active = null; this.lastY = hand.y; this.show(null);
+    const { x, y } = this;
+    if (this.phase === 'drag') this.host.dragMove(this.side, this.active!, x, y);
+    else if (this.phase === 'pending' && Math.abs(y - this.startY) > SCROLL_START) {
+      this.phase = 'scroll'; this.active = null; this.lastY = y; this.show(null);
     } else if (this.phase === 'scroll') {
-      if (hand.y !== this.lastY) this.host.scroll(this.side, this.scroller!, this.lastY - hand.y);
-      this.lastY = hand.y;
+      if (y !== this.lastY) this.host.scroll(this.side, this.scroller!, this.lastY - y);
+      this.lastY = y;
     }
   }
 
@@ -140,21 +173,21 @@ export class AirPointer {
     this.shown = key; this.host.hover(this.side, key);
   }
 
-  private pick(hand: AirHand, targets: readonly AirTarget[], snap: number): AirTarget | null {
+  private pick(targets: readonly AirTarget[], snap: number): AirTarget | null {
     let best: AirTarget | null = null, bestD = Infinity, bestC = Infinity, area: AirTarget | null = null;
     this.nearest = Infinity;
     for (const t of targets) {
-      const dx = Math.max(t.x - hand.x, 0, hand.x - t.x - t.w), dy = Math.max(t.y - hand.y, 0, hand.y - t.y - t.h);
+      const dx = Math.max(t.x - this.x, 0, this.x - t.x - t.w), dy = Math.max(t.y - this.y, 0, this.y - t.y - t.h);
       let d = Math.hypot(dx, dy);
       if (d < this.nearest) this.nearest = d;
       if (t.kind === 'scroll' || t.kind === 'surface') {
         if (d === 0 && (!area || t.kind === 'scroll')) area = t;
         continue;
       }
-      // Closing the finger drags the cursor a little: once a pinch is forming, stay on the hovered control.
-      if (snap > 0 && t.key === this.hover?.key) d -= hand.strength > 0.5 ? 40 : 10;
+      // A little sticky, so a hand on the line between two controls does not flicker.
+      if (snap > 0 && t.key === this.hover?.key) d -= 10;
       if (d > snap) continue;
-      const c = Math.hypot(t.x + t.w / 2 - hand.x, t.y + t.h / 2 - hand.y);
+      const c = Math.hypot(t.x + t.w / 2 - this.x, t.y + t.h / 2 - this.y);
       if (d < bestD || (d === bestD && c < bestC)) { best = t; bestD = d; bestC = c; }
     }
     return best ?? area;

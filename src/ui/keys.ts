@@ -1,8 +1,8 @@
-import type { ModeName } from '../core/types';
+import { INSTRUMENTS, LOOP_TRACKS, type ModeName } from '../core/types';
 
 export type KeyAction =
   | { do: 'instrument' | 'loop'; index: number }
-  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' }
+  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'camera' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' }
   /** Swallow the key: its default would do something surprising (scroll, reload, move focus). */
   | { do: 'nothing' };
 
@@ -40,14 +40,15 @@ export function mapKey(e: KeyLike, c: KeyContext): KeyAction | null {
   if (e.key === 'Tab') return e.repeat ? NOTHING : { do: 'switchMode' };
   if (fKey || (digit && e.shiftKey)) {
     const n = Number(fKey?.[1] ?? digit![1]);
-    return c.mode === 'music' && !e.repeat && n <= 6 ? { do: 'loop', index: n - 1 } : NOTHING;
+    return c.mode === 'music' && !e.repeat && n <= LOOP_TRACKS ? { do: 'loop', index: n - 1 } : NOTHING;
   }
-  if (digit) return c.mode === 'music' && +digit[1] <= 5 ? { do: 'instrument', index: +digit[1] - 1 } : null;
+  if (digit) return c.mode === 'music' && +digit[1] <= INSTRUMENTS.length ? { do: 'instrument', index: +digit[1] - 1 } : null;
   if (e.repeat) return e.code === 'Space' ? NOTHING : null;
   switch (e.code) {
     case 'Space': return c.mode === 'music' ? { do: 'playStop' } : NOTHING;
     case 'KeyT': return c.mode === 'music' ? { do: 'tap' } : null;
     case 'KeyR': return { do: 'recenter' };
+    case 'KeyV': return { do: 'camera' };
     case 'KeyH': return { do: 'help' };
     case 'KeyF': return { do: 'fullscreen' };
     case 'Delete': case 'Backspace': return c.mode === 'workspace' ? { do: 'delete' } : null;

@@ -2,7 +2,7 @@
 import type { ScaleName, ScreenInfo, Vec3 } from '../core/types';
 import { clamp, invLerp, lerp, remap, smoothstep } from '../core/math';
 import { HAND_Z_NEUTRAL, NEUTRAL_EYE, unprojectNeutral } from '../core/projection';
-import { SCALES, softSnap } from '../core/scales';
+import { softSnap } from '../core/scales';
 
 /** World -> "stage" coordinates: what the point covers on the glass from the neutral eye, -1..1 at the window edges.
  *  Independent of depth and of head parallax, so pitch does not drift when the user leans or pushes a hand in. */
@@ -14,6 +14,12 @@ export function toStage(p: Vec3, s: ScreenInfo, out: { x: number; y: number }): 
 export const fromStage = (x: number, y: number, z: number, s: ScreenInfo, out: Vec3): Vec3 =>
   unprojectNeutral((x * s.width) / 2, (y * s.height) / 2, z, out);
 
+/** Where the user sees a world point in the window, in CSS pixels from the top-left corner. */
+export function toPx(p: Vec3, eye: Vec3, s: ScreenInfo, out: { x: number; y: number }): void {
+  const k = eye.z / Math.max(0.05, eye.z - p.z);
+  out.x = (0.5 + (eye.x + (p.x - eye.x) * k) / s.width) * s.pxWidth;
+  out.y = (0.5 - (eye.y + (p.y - eye.y) * k) / s.height) * s.pxHeight;
+}
 /** Distance between two stage points as a fraction of the window width. */
 export const stageDistance = (ax: number, ay: number, bx: number, by: number, s: ScreenInfo): number =>
   Math.hypot((ax - bx) / 2, ((ay - by) / 2) * (s.height / s.width));
@@ -31,6 +37,25 @@ export const wrapAngle = (a: number): number => {
 /** 1 when pushed to the screen, about 0.6 at rest, 0 pulled right back. */
 export const pushAmount = (z: number): number => smoothstep(HAND_Z_NEUTRAL + 2.6, HAND_Z_NEUTRAL - 2.2, z);
 
+// ── strings ──────────────────────────────────────────────────────────
+/** String length as a fraction of the window width: short = E5, almost the whole width = E2. */
+const SHORT = 0.1, LONG = 0.8, TOP = 76, SPAN = 36;
+export const lengthMidi = (l: number): number => TOP - (SPAN * (l - SHORT)) / (LONG - SHORT);
+/** Speed of the plucking finger (window widths per second) -> velocity */
+export const pluckVelocity = (speed: number): number => lerp(0.3, 1, smoothstep(0.1, 1.9, speed));
+
+// ── voice ────────────────────────────────────────────────────────────
+export const voiceDelay = (dist: number): number => 0.8 * smoothstep(0.34, 0.8, dist);
+/** left height (stage) where another harmony voice joins; below the first there is none */
+export const HARMONY_EDGES = [0.12, 0.4, 0.64] as const;
+export const harmonyLevel = (y: number): number => remap(y, 0.05, 0.75, 0.35, 0.9);
+/** right height: semitones, with a wide band of "as sung" in the middle */
+export const PITCH_STEPS = [-12, -7, -5, 0, 5, 7, 12] as const;
+export const PITCH_EDGES = [-0.74, -0.56, -0.38, 0.4, 0.58, 0.76] as const;
+/** closing the right hand turns the voice into a robot; an open or relaxed one leaves it alone */
+export const robotAmount = (openness: number): number => 1 - smoothstep(0.12, 0.6, openness);
+export const formantShift = (roll: number): number => deadzone(-roll, 0.4, 1.2);
+
 // ── stretch ──────────────────────────────────────────────────────────
 export const STRETCH_MIN = 0.07;
 export const STRETCH_MAX = 0.78;
@@ -38,17 +63,6 @@ export const STRETCH_SEMITONES = 36;
 export const stretchBase = (key: number): number => 36 + key;
 export const stretchMidi = (dist: number, key: number): number =>
   stretchBase(key) + STRETCH_SEMITONES * invLerp(STRETCH_MIN, STRETCH_MAX, dist);
-/** Inverse of stretchMidi: where on the axis a note sits. */
-export const stretchDistance = (midi: number, key: number): number =>
-  lerp(STRETCH_MIN, STRETCH_MAX, (midi - stretchBase(key)) / STRETCH_SEMITONES);
-/** All scale notes in the stretch range; writes into `out`, returns the count. */
-export function scaleNotes(key: number, scale: ScaleName, out: Float32Array): number {
-  const base = stretchBase(key), steps = SCALES[scale];
-  let n = 0;
-  for (let o = 0; o <= STRETCH_SEMITONES; o += 12)
-    for (const st of steps) if (o + st <= STRETCH_SEMITONES && n < out.length) out[n++] = base + o + st;
-  return n;
-}
 /** Line tilt (radians, 0 = level) -> pitch bend in semitones. Holding the string roughly level never detunes it. */
 export const tiltBend = (tilt: number): number => {
   const v = deadzone(tilt, 0.3, 1.15);
@@ -97,7 +111,6 @@ export const DB_MIN = -24;
 export const DB_MAX = 18;
 /** Hz -> 0..1 on the analyser's log axis (40 Hz..16 kHz). */
 export const freqAxis = (hz: number): number => Math.log(hz / 40) / Math.log(400);
-export const axisFreq = (t: number): number => 40 * 400 ** t;
 const EQ_AXIS = EQ_CENTRES.map(freqAxis);
 /** 0..1 log axis -> fractional EQ band 0..7. */
 export function axisBand(t: number): number {
@@ -124,4 +137,5 @@ export const grooveDensity = (y: number): number => remap(y, -0.35, 0.7, 0, 1);
 /** Arm raise that only counts when the arm is also reaching: a bent arm playing at shoulder height stays low. */
 export const armLift = (raise: number, extension: number): number =>
   raise > 0 ? raise * smoothstep(0.4, 0.72, extension) : raise;
-export const handLift = (y: number): number => clamp(y * 0.75, -1, 1);
+/** Without a visible arm only a palm at the very top of the picture counts as raised. */
+export const handLift = (y: number): number => clamp(y * 0.85, -1, 1);

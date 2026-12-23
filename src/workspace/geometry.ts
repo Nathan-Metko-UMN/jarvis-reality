@@ -107,7 +107,7 @@ export function shells(pos: ArrayLike<number>, index: ArrayLike<number> | null):
  * Feature edges: borders plus creases. The crease angle adapts, so that a machined part shows only its real edges while a
  * smooth organic mesh still gets enough lines to read as a shape.
  */
-export function featureEdges({ position: pos, index, explode }: EdgeInput, maxLines = 350_000): EdgeOutput {
+export function featureEdges({ position: pos, index, explode }: EdgeInput, maxLines = 600_000): EdgeOutput {
   const tris = ((index ? index.length : pos.length / 3) / 3) | 0;
   const { ids } = weld(pos, explode), fn = faceNormals(pos, index, tris);
   let cap = 64; while (cap < tris * 4) cap *= 2;
@@ -155,13 +155,24 @@ export function featureEdges({ position: pos, index, explode }: EdgeInput, maxLi
   let limit = 28;
   const enough = Math.min(2500, Math.max(12, tris * 0.12));
   while (limit > 2 && above(limit) < enough) limit--;
-  while (limit < 180 && above(limit) > maxLines) limit++;
-  const lines = above(limit), stride = Math.max(1, Math.ceil(lines / maxLines));
-  const total = Math.ceil(lines / stride);
+  // too many: first drop the gentler creases, then the shortest edges
+  while (limit < 60 && above(limit) > maxLines && above(limit + 1) > maxLines / 3) limit++;
+  const lines = above(limit), total = Math.min(lines, maxLines);
+  let longEnough = -1;
+  // the jitter thins out thousands of equal edges evenly instead of leaving whole regions empty
+  const weight = (e: number) => {
+    const a = ea[e] * 3, b = eb[e] * 3, r = (Math.imul(e, 0x9e3779b1) >>> 0) / 2 ** 32;
+    return Math.hypot(pos[a] - pos[b], pos[a + 1] - pos[b + 1], pos[a + 2] - pos[b + 2]) * (1 + 0.3 * r);
+  };
+  if (lines > total) {
+    const all = new Float64Array(lines);
+    for (let e = 0, i = 0; e < n; e++) if (deg[e] >= limit) all[i++] = weight(e);
+    longEnough = all.sort()[lines - total];
+  }
   const outP = new Float32Array(total * 6), outE = explode ? new Int16Array(total * 2 * EXPLODE_STRIDE) : null;
-  let seen = 0, w = 0;
-  for (let e = 0; e < n; e++) {
-    if (deg[e] < limit || seen++ % stride) continue;
+  let w = 0;
+  for (let e = 0; e < n && w < total * 2; e++) {
+    if (deg[e] < limit || (longEnough > 0 && weight(e) < longEnough)) continue;
     for (const v of [ea[e], eb[e]]) {
       outP[w * 3] = pos[v * 3]; outP[w * 3 + 1] = pos[v * 3 + 1]; outP[w * 3 + 2] = pos[v * 3 + 2];
       if (outE) for (let i = 0; i < 3; i++) outE[w * EXPLODE_STRIDE + i] = explode![v * EXPLODE_STRIDE + i];

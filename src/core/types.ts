@@ -120,6 +120,8 @@ export interface Tracker {
   readonly status: TrackerStatus;
   /** Live, mutable: read it inside update(), do not retain nested references across frames. */
   readonly frame: TrackingFrame;
+  /** 'ar': every hand point projects (from NEUTRAL_EYE) exactly onto its place in the cover-fitted, mirrored picture. */
+  view: ViewName;
   /** <video> showing the raw (un-mirrored) camera, for the preview. Null in simulation. */
   readonly video: HTMLVideoElement | null;
   start(deviceId?: string): Promise<void>;
@@ -159,11 +161,22 @@ export interface Settings {
   /** 0 = free glide, 1 = hard snap to scale notes */
   pitchSnap: number;
   armFx: boolean;
+  /** Show the mirrored camera picture behind everything (AR), per mode. */
+  arMusic: boolean; arWorkspace: boolean;
+  /** 0 = natural camera picture, 1 = almost black */
+  cameraDim: number;
+  /** 0 = clean (thin lines only), 1 = full light show. Scales every decorative effect. */
+  effects: number;
+  /** Audio input for the voice instrument; '' = system default. */
+  micId: string;
   seenIntro: boolean;
 }
 
 export type ScaleName = 'minorPentatonic' | 'majorPentatonic' | 'minor' | 'major' | 'dorian' | 'phrygian' | 'chromatic';
 export type ModeName = 'workspace' | 'music';
+/** 'room' = hologram room with head-tracked perspective. 'ar' = the user's mirrored camera picture fills the
+ *  screen and hand points sit exactly on the real hands (no head parallax, or they would drift apart). */
+export type ViewName = 'room' | 'ar';
 
 export interface SettingsStore {
   readonly value: Readonly<Settings>;
@@ -179,6 +192,9 @@ export interface FrameContext {
   settings: Readonly<Settings>;
   screen: ScreenInfo;
   audio: AudioAnalysis;
+  view: ViewName;
+  /** Raw un-mirrored camera picture, null without a camera (mouse mode). */
+  video: HTMLVideoElement | null;
   /** Hands currently captured by the 2D UI (hovering/pressing a control). Scene interactions must
    *  ignore a hand whose flag is true, unless that hand is already mid-grab. */
   uiCapture: { left: boolean; right: boolean };
@@ -298,6 +314,63 @@ export interface FxParams {
   riser: number;
 }
 
+/** A plucked string: rings and decays by itself. */
+export interface PluckParams {
+  freq: number;
+  velocity: number;      // 0..1
+  /** 0 = plucked at the middle (round), 1 = near the end (thin, bright) */
+  position: number;
+  /** 0..1 string material: 0 = nylon/harp, 1 = steel/electric */
+  tone: number;
+  pan: number;
+  /** seconds to -60 dB, 0.3..12 */
+  decay: number;
+}
+/** A sustained polyphonic chord, one per hand. Changing `notes` glides/crossfades voices without retriggering common notes. */
+export interface ChordParams {
+  notes: readonly number[]; // midi, up to 6
+  level: number;         // 0..1
+  brightness: number;    // 0..1
+  /** 0 = warm pad, 1 = plucky keys attack on each change */
+  attack: number;
+  /** 0..1 slow movement */
+  motion: number;
+  pan: number;
+}
+/** Live microphone effect. All 0 except dry = untouched voice. */
+export interface VoiceParams {
+  dry: number;           // 0..1
+  /** shift of the lead voice in semitones, -24..24, formants preserved */
+  pitch: number;
+  /** -1..1: smaller/larger throat, independent of pitch */
+  formant: number;
+  /** up to 4 added voices in semitones relative to the sung note */
+  harmonies: readonly number[];
+  harmonyLevel: number;  // 0..1
+  /** 0..1 pull of the lead voice to the nearest scale note (tuned by key/scale below) */
+  tune: number;
+  key: number; scale: ScaleName;
+  /** 0..1 vocoder/robot amount; the carrier plays `carrier` midi notes */
+  vocoder: number;
+  carrier: readonly number[];
+  /** 0..1: hold the current vowel endlessly */
+  freeze: number;
+  delay: number; reverb: number; // 0..1 sends
+}
+export interface VoiceInput {
+  readonly state: 'off' | 'starting' | 'on' | 'denied' | 'no-mic' | 'error';
+  /** Asks for the microphone. Never called unless the user opens the voice instrument. */
+  start(deviceId?: string): Promise<void>;
+  /** Releases the microphone completely. */
+  stop(): void;
+  set(p: VoiceParams): void;
+  listInputs(): Promise<{ id: string; label: string }[]>;
+  /** input level 0..1 */
+  readonly level: number;
+  /** detected midi note (fractional), or 0 when unvoiced */
+  readonly pitch: number;
+}
+
 export type LoopState = 'empty' | 'armed' | 'recording' | 'playing' | 'overdub' | 'muted';
 export interface LoopTrackInfo {
   state: LoopState; bars: number; volume: number;
@@ -356,6 +429,13 @@ export interface AudioEngine {
   stretch(p: StretchParams | null): void;
   harmonics(p: HarmonicParams | null): void;
   grain(p: GrainParams | null): void;
+  /** Rings one string; returns an id valid while it sounds. 16-voice polyphony, oldest stolen softly. */
+  pluck(p: PluckParams): number;
+  /** Re-tune a sounding string (stretching it after the pluck). Ignored if it has died. */
+  bendPluck(id: number, freq: number): void;
+  mutePluck(id: number): void;
+  chord(hand: Side, p: ChordParams | null): void;
+  readonly voice: VoiceInput;
   /** Freeze the last `seconds` of everything audible (pre-FX) into the grain buffer. Returns 128 peaks for drawing.
    *  If the recent audio is silent, a built-in rich pad texture is used instead so there is always something to stretch. */
   captureGrain(seconds?: number): Promise<Float32Array>;
@@ -378,11 +458,20 @@ export interface AudioEngine {
 
 // ───────────────────────────── music mode ─────────────────────────────
 
-export type InstrumentName = 'stretch' | 'harmonics' | 'time' | 'sculpt' | 'beat';
+export type InstrumentName = 'strings' | 'chords' | 'stretch' | 'voice' | 'time' | 'beat' | 'harmonics' | 'sculpt';
+/** Dock order. The last two live behind a "More" button. */
+export const INSTRUMENTS: readonly InstrumentName[] = ['strings', 'chords', 'stretch', 'voice', 'time', 'beat', 'harmonics', 'sculpt'];
+export const MAIN_INSTRUMENTS = 6;
 export interface MusicMode extends Mode {
   readonly name: 'music';
   instrument: InstrumentName;
   onInstrument(cb: (i: InstrumentName) => void): () => void;
-  /** Short live text for the HUD, e.g. "A3  ·  220 Hz  ·  tension 42%". */
+  /** Short live text for the HUD, e.g. "A3  ·  220 Hz". '' when idle. */
   readout(): string;
+  /** One short how-to line for the current instrument; the UI shows it until the instrument has been used. */
+  hint(): string;
+  /** strings only: remove every string / load a tuning by index */
+  clearStrings(): void;
+  readonly tunings: readonly string[];
+  loadTuning(i: number): void;
 }

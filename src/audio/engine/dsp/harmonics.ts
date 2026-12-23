@@ -71,7 +71,7 @@ export class HarmonicBank {
       sum += a * a;
     }
     // More fingers = fuller, but nowhere near ten times louder.
-    const total = 0.52 * level / Math.sqrt(0.55 + sum * 0.6);
+    const total = 0.5 * level / (0.55 + sum * 0.6) ** 0.36;
     const kr = 1 / m;
     for (let i = 0; i < PARTIALS; i++) {
       const num = i + 1;

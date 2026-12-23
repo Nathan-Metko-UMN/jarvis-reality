@@ -74,10 +74,17 @@ export class HeadChannel {
   private readonly expr = new Float64Array(3);
   /** Raw eye position that counts as neutral. Null: trust the measured position. */
   private origin: Vec3 | null = null;
+  private settled = 0;
   private lastT = -1; private since = Infinity; private rejoin = 1;
   private blinkClosed = false; private blinkEdge = false; private seen = false;
 
+  /** Until the user recentres, take the first steady second in front of the camera as straight-on. Otherwise everyone
+   *  would start by looking into the room from above, because the camera sits on top of the screen. */
+  autoCenter = false;
+
   constructor(private readonly direct: boolean) {}
+  /** Another camera means another viewpoint: forget the neutral pose. */
+  forgetOrigin() { this.origin = null; this.settled = 0; }
   configure(smoothing: number) {
     tune(this.eyeXY, smoothing, [2, 1.6], [0.6, 0.6]);
     tune(this.eyeZ, smoothing, [1, 0.7], [0.3, 0.25]);
@@ -110,6 +117,13 @@ export class HeadChannel {
     const dt = Math.max(0.001, Math.min(gap, 0.6));
     if (!this.gate.accept(raw, dt)) return;
     const xy = this.eyeXY.step(raw, dt), z = this.eyeZ.step(raw.subarray(2), dt);
+    if (this.autoCenter && !this.origin) {
+      const still = Math.hypot(raw[0] - xy[0], raw[1] - xy[1]) < 0.25 && Math.abs(p.yaw) < 0.5;
+      this.settled = still ? this.settled + Math.min(dt, 0.1) : 0;
+      // Stay at neutral while deciding, then continue from there without a jump.
+      if (this.settled < 0.8) { raw[0] = NEUTRAL_EYE.x; raw[1] = NEUTRAL_EYE.y; raw[2] = NEUTRAL_EYE.z; v.set(raw); v[3] = p.yaw; v[4] = p.pitch; v[5] = p.roll; this.glide.push(v, dt); return; }
+      this.origin = { x: xy[0], y: xy[1], z: z[0] };
+    }
     v[0] = xy[0]; v[1] = xy[1]; v[2] = z[0];
     this.toView(v, v);
     v[3] = p.yaw; v[4] = p.pitch; v[5] = p.roll;

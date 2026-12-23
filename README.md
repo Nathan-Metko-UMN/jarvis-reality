@@ -1,13 +1,13 @@
 # Jarvis Reality
 
-A hologram workspace you control with your bare hands. A webcam tracks your hands, arms and face:
+A hologram workspace you control with your bare hands. A webcam tracks your hands, arms and face, and AR mode draws right on top of your own camera picture:
 
 - **Workspace** – open 3D files (GLB, GLTF, OBJ, STL, STEP, IGES), then grab, turn, scale, throw and explode them.
 - **Head-tracked 3D** – the picture follows your eyes, so the screen looks like a window into a real room.
-- **Music** – stretch a string of sound between your hands, play overtones with ten fingers, freeze and stretch time,
-  sculpt the spectrum, drum with your fingertips, and layer it all in a six-track loop box.
+- **Music** – hang strings in the air and pluck them, play chords with finger shapes, stretch a note between your hands, bend and
+  harmonise your own voice, freeze and stretch time, drum with your fingertips, and layer it all in a six-track loop box.
 
-Everything runs on your computer. Video never leaves it.
+Everything runs on your computer. Video and sound never leave it. The microphone is only used while the Voice instrument is open.
 
 ## Run it
 

@@ -16,6 +16,7 @@ export interface TrackerDiagnostics {
 
 export function createTracker(): Tracker & { readonly diagnostics: Readonly<TrackerDiagnostics>; dispose(): void } {
   const core = new TrackingCore(false);
+  core.head.autoCenter = true;
   const listeners = new Set<(s: TrackerStatus) => void>();
   const diagnostics: TrackerDiagnostics = { delegate: '', cameraFps: 0, width: 0, height: 0, handsMs: 0, faceMs: 0, poseMs: 0 };
   let status: TrackerStatus = { kind: 'idle' };
@@ -26,8 +27,8 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
   let wantedDevice: string | undefined;
   /** Bumped by every start/stop so that anything still awaiting from before gives up. */
   let session = 0;
-  let inFlight = false, sentAt = 0, fresh = false, captureTime = 0;
-  let fps = 0, latency = 0, lastResult = 0, lastPresented = 0, lastReport = 0;
+  let inFlight = false, sentAt = 0, lastForget = 0, fresh = false, captureTime = 0;
+  let fps = 0, resultGap = 0, cameraGap = 0, latency = 0, lastResult = 0, lastPresented = 0, lastReport = 0;
   let callback = 0;
 
   const setStatus = (s: TrackerStatus) => {
@@ -81,7 +82,7 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
     if (m.type === 'hands') {
       core.pushHands(m.hands, m.width, m.height, m.ts, now);
       diagnostics.handsMs = m.ms; diagnostics.width = m.width; diagnostics.height = m.height;
-      if (lastResult) fps += (1000 / Math.max(1, now - lastResult) - fps) * 0.08;
+      if (lastResult) { resultGap += (now - lastResult - resultGap) * (resultGap ? 0.08 : 1); fps = 1000 / Math.max(1, resultGap); }
       lastResult = now;
       latency += (now - m.ts - latency) * (latency ? 0.08 : 1);
     } else if (m.type === 'face') {
@@ -101,13 +102,15 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
     let frame: VideoFrame;
     try { frame = new VideoFrame(video, { timestamp: Math.round(captureTime * 1000) }); } catch { return; }
     inFlight = true; sentAt = performance.now();
-    send({ type: 'frame', frame, ts: captureTime }, [frame]);
+    const forget = core.strangers && sentAt - lastForget > 700;
+    if (forget) lastForget = sentAt;
+    send({ type: 'frame', frame, ts: captureTime, forget }, [frame]);
   }
   function watchFrames(v: HTMLVideoElement) {
     callback = v.requestVideoFrameCallback((now, meta) => {
       if (v !== video) return;
       watchFrames(v);
-      if (lastPresented) diagnostics.cameraFps += (1000 / Math.max(1, now - lastPresented) - diagnostics.cameraFps) * 0.05;
+      if (lastPresented) { cameraGap += (now - lastPresented - cameraGap) * (cameraGap ? 0.05 : 1); diagnostics.cameraFps = 1000 / Math.max(1, cameraGap); }
       lastPresented = now;
       // captureTime is missing for some sources and in the future for some drivers.
       const t = meta.captureTime;
@@ -128,6 +131,7 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
 
   async function start(deviceId?: string) {
     const mine = ++session;
+    if ((deviceId || undefined) !== wantedDevice) core.head.forgetOrigin();
     wantedDevice = deviceId || undefined;
     closeCamera();
     core.clear();
@@ -151,7 +155,7 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
       if (mine !== session) return;
       await models;
       if (mine !== session) return;
-      fps = latency = lastResult = lastPresented = 0;
+      fps = resultGap = cameraGap = latency = lastResult = lastPresented = 0;
       sessionStart = captureTime = performance.now();
       lastReport = 0;
       setStatus({ kind: 'running', fps: 0, latencyMs: 0 });
@@ -182,6 +186,8 @@ export function createTracker(): Tracker & { readonly diagnostics: Readonly<Trac
   return {
     get status() { return status; },
     get frame() { return core.frame; },
+    get view() { return core.view; },
+    set view(v) { core.view = v; },
     get video() { return video; },
     diagnostics,
     start, stop, listCameras,

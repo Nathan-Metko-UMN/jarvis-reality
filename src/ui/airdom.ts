@@ -1,14 +1,16 @@
-import type { FrameContext, Side, TrackerStatus } from '../core/types';
+import type { FrameContext, Side, TrackerStatus, Vec3 } from '../core/types';
 import { clamp, damp, invLerp } from '../core/math';
+import { effectiveEye, projectToScreen } from '../core/projection';
 import { AirPointer, type AirHand, type AirHost, type AirTarget } from './air';
 import { h, setClass, setVar } from './dom';
 
 /** One continuous interaction, driven alike by the mouse and by a pinch. */
 export interface Gesture {
-  start(x: number, y: number): void;
+  /** `extra`: the shift key was held. */
+  start(x: number, y: number, extra: boolean): void;
   move?(x: number, y: number): void;
   end?(cancelled: boolean): void;
-  /** Middle-finger pinch, or right mouse button. */
+  /** Middle-finger pinch, or the right mouse button. */
   middle?(): void;
 }
 const gestures = new WeakMap<Element, Gesture>();
@@ -22,7 +24,7 @@ export function bindGesture(el: HTMLElement, g: Gesture) {
   let id = -1;
   el.addEventListener('pointerdown', e => {
     if (e.button !== 0 || id !== -1) return;
-    id = e.pointerId; el.setPointerCapture(id); g.start(e.clientX, e.clientY);
+    id = e.pointerId; el.setPointerCapture(id); g.start(e.clientX, e.clientY, e.shiftKey);
   });
   el.addEventListener('pointermove', e => { if (e.pointerId === id) g.move?.(e.clientX, e.clientY); });
   const end = (cancelled: boolean) => (e: PointerEvent) => { if (e.pointerId === id) { id = -1; g.end?.(cancelled); } };
@@ -31,8 +33,7 @@ export function bindGesture(el: HTMLElement, g: Gesture) {
   if (g.middle) el.addEventListener('contextmenu', e => { e.preventDefault(); g.middle!(); });
 }
 
-const RETICLE = `<svg viewBox="-50 -50 100 100"><g class="r-spin"><circle r="34" pathLength="120" stroke-dasharray="26 14"/></g>
-<circle class="r-arc" r="42" pathLength="100"/><path class="r-ticks" d="M0-26v-7M0 26v7M-26 0h-7M26 0h7"/><circle class="r-dot" r="3.5"/></svg>`;
+const RETICLE = '<svg viewBox="-20 -20 40 40"><circle r="15"/><circle class="r-arc" r="15" pathLength="100"/><circle class="r-dot" r="1.6"/></svg>';
 
 interface Reticle { el: HTMLElement; x: number; y: number; opacity: number }
 
@@ -52,18 +53,20 @@ export class AirLayer implements AirHost {
   private mouseDown = false;
   private mouseAt = -1e9;
   private observer: MutationObserver;
+  private eye: Vec3 = { x: 0, y: 0, z: 0 };
   private abort = new AbortController();
   private taken = (key: object) => this.pointers.left.dragging === key || this.pointers.right.dragging === key;
 
-  /** `scope` returns the element whose controls are reachable right now (topmost dialog or the HUD). */
-  constructor(private root: HTMLElement, private scope: () => HTMLElement) {
+  /** `scope` returns the element whose controls are reachable right now (topmost dialog or the HUD).
+   *  `pinched` is told where every new pinch lands, on a control or not. */
+  constructor(private root: HTMLElement, private scope: () => HTMLElement, private pinched: (x: number, y: number) => void) {
     const make = (side: Side): Reticle => {
       const el = h('div', { class: `reticle ${side}`, html: RETICLE });
       root.append(el);
       return { el, x: 0, y: 0, opacity: 0 };
     };
     this.reticles = { left: make('left'), right: make('right') };
-    for (let i = 0; i < 4; i++) { const r = h('div', { class: 'air-ring' }); this.rings.push(r); root.append(r); }
+    for (let i = 0; i < 2; i++) { const r = h('div', { class: 'air-ring' }); this.rings.push(r); root.append(r); }
     this.observer = new MutationObserver(() => { this.dirty = true; });
     this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled'] });
     const o = { signal: this.abort.signal, capture: true, passive: true };
@@ -88,13 +91,18 @@ export class AirLayer implements AirHost {
     const mouse = status.kind === 'simulated' && (this.mouseDown || performance.now() - this.mouseAt < 1000);
     const snap = mouse ? 0 : Math.max(40, innerHeight * 0.045);
     const opt = { snap, mute: mouse };
+    effectiveEye(ctx.tracking.head.eye, ctx.settings.parallax, this.eye);
     for (const side of SIDES) {
       const src = ctx.tracking.hands[side], hand = this.hands[side], p = this.pointers[side];
       hand.present = src.present; hand.appeared = src.appeared;
       hand.x = src.cursor.x * innerWidth; hand.y = src.cursor.y * innerHeight;
+      // The mouse drags the simulated fingers along, palm and all: there the cursor itself is the steady point.
+      const palm = mouse || !src.present ? src.cursor : projectToScreen(src.palm, this.eye, ctx.screen);
+      hand.palmX = palm.x * innerWidth; hand.palmY = palm.y * innerHeight;
       hand.down = src.pinch[0].down; hand.pressed = src.pinch[0].pressed; hand.strength = src.pinch[0].strength;
       hand.middle = src.pinch[1].pressed;
       p.step(hand, this.targets, ctx.dt, opt, this.taken);
+      if (hand.present && hand.pressed && !mouse) this.pinched(p.x, p.y);
       this.capture[side] = p.capture;
       this.drawReticle(side, hand, p, mouse, ctx.dt);
     }
@@ -102,13 +110,13 @@ export class AirLayer implements AirHost {
 
   private drawReticle(side: Side, hand: AirHand, p: AirPointer, mouse: boolean, dt: number) {
     const r = this.reticles[side], busy = p.phase !== 'free' && p.phase !== 'blocked';
-    const near = !hand.present || mouse || p.phase === 'blocked' ? 0 : busy ? 1 : 1 - invLerp(90, 240, p.nearest);
+    const near = !hand.present || mouse || p.phase === 'blocked' ? 0 : busy ? 1 : 1 - invLerp(60, 160, p.nearest);
     r.opacity += (near - r.opacity) * damp(near > r.opacity ? 18 : 10, dt);
     if (r.opacity < 0.02) r.opacity = 0;
     if (r.el.style.visibility !== (r.opacity ? 'visible' : 'hidden')) r.el.style.visibility = r.opacity ? 'visible' : 'hidden';
-    if (!r.opacity) { r.x = hand.x; r.y = hand.y; return; }
+    if (!r.opacity) { r.x = p.x; r.y = p.y; return; }
     // Lean toward the control it would hit, so the snap is visible.
-    let x = hand.x, y = hand.y;
+    let { x, y } = p;
     const t = p.phase === 'free' && p.hover && (p.hover.kind === 'button' || p.hover.kind === 'drag') ? p.hover : null;
     if (t) {
       x += (clamp(x, t.x + Math.min(t.w, 24) / 2, t.x + t.w - Math.min(t.w, 24) / 2) - x) * 0.7;
@@ -127,7 +135,7 @@ export class AirLayer implements AirHost {
     this.dirty = false; this.age = 0;
     this.targets.length = 0;
     for (const el of this.scope().querySelectorAll<HTMLElement>('[data-air]')) {
-      if ((el as HTMLButtonElement).disabled || !el.checkVisibility({ visibilityProperty: true })) continue;
+      if (el.dataset.air === 'none' || (el as HTMLButtonElement).disabled || !el.checkVisibility({ visibilityProperty: true })) continue;
       const r = el.getBoundingClientRect();
       let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
       const kind = gestures.has(el) ? 'drag' : el.dataset.air === 'scroll' ? 'scroll' : el.dataset.air === 'surface' ? 'surface' : 'button';
@@ -154,13 +162,13 @@ export class AirLayer implements AirHost {
   }
   press(_side: Side, key: object, x: number, y: number) {
     const el = key as HTMLElement;
-    el.animate([{ filter: 'brightness(2.4)' }, { filter: 'brightness(1)' }], { duration: 260, easing: 'ease-out' });
+    el.animate([{ filter: 'brightness(1.8)' }, { filter: 'brightness(1)' }], { duration: 220, easing: 'ease-out' });
     const ring = this.rings[this.ring = (this.ring + 1) % this.rings.length];
     ring.style.left = `${x}px`; ring.style.top = `${y}px`;
-    ring.animate([{ transform: 'scale(.25)', opacity: 1 }, { transform: 'scale(1.5)', opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.1,.7,.3,1)' });
+    ring.animate([{ transform: 'scale(.5)', opacity: .9 }, { transform: 'scale(1.3)', opacity: 0 }], { duration: 300, easing: 'ease-out' });
   }
   click(_side: Side, key: object) { (key as HTMLElement).click(); this.dirty = true; }
-  dragStart(_side: Side, key: object, x: number, y: number) { gestures.get(key as Element)?.start(x, y); }
+  dragStart(_side: Side, key: object, x: number, y: number) { gestures.get(key as Element)?.start(x, y, false); }
   dragMove(_side: Side, key: object, x: number, y: number) { gestures.get(key as Element)?.move?.(x, y); }
   dragEnd(_side: Side, key: object, cancelled: boolean) { gestures.get(key as Element)?.end?.(cancelled); this.dirty = true; }
   scroll(_side: Side, key: object, dy: number) { (key as HTMLElement).scrollTop += dy; }
@@ -176,4 +184,4 @@ export class AirLayer implements AirHost {
   }
 }
 
-const blankHand = (): AirHand => ({ present: false, appeared: false, x: 0, y: 0, down: false, pressed: false, strength: 0, middle: false });
+const blankHand = (): AirHand => ({ present: false, appeared: false, x: 0, y: 0, palmX: 0, palmY: 0, down: false, pressed: false, strength: 0, middle: false });

@@ -1,4 +1,4 @@
-import { DirectionalLight, Euler, Group, HemisphereLight, Quaternion, Vector3 } from 'three';
+import { DirectionalLight, Euler, Group, HemisphereLight, type Light, Quaternion, Vector3 } from 'three';
 import type { FrameContext, ScreenInfo, Side, Vec3, Workspace, WorkspaceItemInfo, World } from '../core/types';
 import { NEUTRAL_EYE, effectiveEye } from '../core/projection';
 import { clamp } from '../core/math';
@@ -13,6 +13,8 @@ import { Model, STYLES, type StyleName } from './model';
 import { SAMPLE_NAMES, SAMPLE_TILT, type SampleKind, buildSample } from './samples';
 
 const HOME_Z = -3.5;
+/** Files open in a three-quarter view: seen straight on, a CAD part is just a rectangle. */
+const FILE_TILT = [0.24, -0.5, 0] as const;
 const HISTORY = 60;
 /** deleted models kept in memory for undo, in triangles */
 const TRASH_TRIANGLES = 6e6;
@@ -77,9 +79,14 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     this.root.name = 'workspace';
     this.root.visible = false;
     this.loader = new ModelLoader(world.renderer ?? null, this.geometry);
-    const key = new DirectionalLight(0xe6f7ff, 1.9), rim = new DirectionalLight(0xffb347, 1.1), cool = new DirectionalLight(0x35e0ff, 1.0);
+    this.root.add(this.decor.group);
+    // The world normally lights its room and provides reflections; bring our own only if it does not.
+    let lit = false;
+    world.scene?.traverse((o) => { lit ||= (o as Light).isLight === true; });
+    if (lit) return;
+    const key = new DirectionalLight(0xe6f7ff, 1.9), rim = new DirectionalLight(0xffb347, 0.45), cool = new DirectionalLight(0x35e0ff, 0.7);
     key.position.set(-3, 5, 7); rim.position.set(5, 1.5, -6); cool.position.set(-6, -1, -4);
-    this.root.add(new HemisphereLight(0xa8dcf5, 0x0a1a28, 0.55), key, rim, cool, this.decor.group);
+    this.root.add(new HemisphereLight(0xa8dcf5, 0x0a1a28, 0.55), key, rim, cool);
   }
 
   // ───────────── mode ─────────────
@@ -137,7 +144,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
       report('Building', 0.86);
       const asset = await buildAsset(m, this.geometry, (f) => report('Building', 0.86 + 0.14 * f));
       if (signal.aborted || this.disposed) { asset.release(); return; }
-      this.spawn(name, asset, null);
+      this.spawn(name, asset, new Quaternion().setFromEuler(new Euler(...FILE_TILT)));
       for (const w of m.warnings) this.emit('error', { name: file.name, message: `${file.name} loaded, but some files are missing. ${w}`, fatal: false } satisfies ErrorDetail);
     } catch (e) {
       if (signal.aborted) return;
@@ -171,9 +178,8 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
     }, (e) => { this.jobs--; console.error('[workspace] sample:', e); });
   }
 
-  private spawn(name: string, asset: ModelAsset, q: Quaternion | null): Model {
+  private spawn(name: string, asset: ModelAsset, rot: Quaternion): Model {
     const m = this.instantiate(name, asset);
-    const rot = q ?? new Quaternion();
     m.quaternion.copy(rot); m.setScale(1);
     const wh = worldHalf(m, new Vector3());
     // the longest side is 2.2 units, but on a small laptop screen the room is only 1.9 units high
@@ -187,7 +193,7 @@ class WorkspaceImpl implements JarvisWorkspace, InteractionHost {
   }
 
   private instantiate(name: string, asset: ModelAsset): Model {
-    if (!this.env && this.world.renderer) this.env = createEnvironment(this.world.renderer);
+    if (!this.env && this.world.renderer && !this.world.scene.environment) this.env = createEnvironment(this.world.renderer);
     return new Model(name, asset, this.geometry, this.env?.texture ?? null);
   }
 

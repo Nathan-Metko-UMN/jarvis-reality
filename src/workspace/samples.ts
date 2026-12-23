@@ -9,7 +9,7 @@ export type SampleKind = 'reactor' | 'gear' | 'drone' | 'cube';
 export const SAMPLE_NAMES: Record<SampleKind, string> = { reactor: 'Arc Reactor', gear: 'Planetary Gearbox', drone: 'Recon Drone', cube: 'Puzzle Cube' };
 
 /** Flattering first look, as x/y/z angles. */
-export const SAMPLE_TILT: Record<SampleKind, [number, number, number]> = { reactor: [0, 0, 0], gear: [0.1, -0.42, 0], drone: [0.3, -0.6, 0], cube: [0.42, -0.62, 0] };
+export const SAMPLE_TILT: Record<SampleKind, [number, number, number]> = { reactor: [0.16, -0.34, 0], gear: [0.1, -0.42, 0], drone: [0.3, -0.6, 0], cube: [0.42, -0.62, 0] };
 
 const TAU = Math.PI * 2;
 const metal = (color: number, roughness = 0.32, metalness = 0.95) => new MeshStandardMaterial({ color, roughness, metalness });
@@ -25,7 +25,7 @@ const glass = (color: number, opacity: number) =>
 function part(name: string, explode: [number, number, number], ...children: Object3D[]): Group {
   const g = new Group();
   g.name = name; g.userData.part = true; g.userData.explode = new Vector3(...explode);
-  g.add(...children);
+  if (children.length) g.add(...children);
   return g;
 }
 const mesh = (g: BufferGeometry, m: Material) => new Mesh(g, m);
@@ -79,7 +79,7 @@ function sector(r0: number, r1: number, half: number, depth: number, bevel = 0.0
 
 function reactor(): Group {
   const dark = metal(0x1b232b, 0.42), steel = metal(0x9fb2c0, 0.26), bright = metal(0xdfe9f0, 0.16), copper = metal(0xd9824a, 0.3), gold = metal(0xe2b25c, 0.28), black = metal(0x0b0f13, 0.55, 0.6);
-  const cyan = glow(0x35e0ff, 1.7, true), white = glow(0xbdf6ff, 2.4, true), amber = glow(0xffb347, 1.8);
+  const cyan = glow(0x1fcfff, 1.5, true), plasma = glow(0x12a8ff, 1.9, true), white = glow(0x8feaff, 2.1, true), amber = glow(0xffb347, 1.2);
   const g = new Group();
 
   g.add(part('Back plate', [0, 0, -1.25],
@@ -95,7 +95,7 @@ function reactor(): Group {
     ...around(3, () => mesh(new BoxGeometry(0.12, 0.26, 0.24).translate(1.2, 0, -0.06), dark)),
     ...around(3, () => mesh(new BoxGeometry(0.02, 0.16, 0.035).translate(1.262, 0, -0.06), amber))));
 
-  g.add(part('Plasma ring', [0, 0, -0.3], mesh(ring(0.64, 0.96, -0.17, -0.1, 0.02), cyan)));
+  g.add(part('Plasma ring', [0, 0, -0.3], mesh(ring(0.64, 0.96, -0.17, -0.1, 0.02), plasma)));
 
   const coils = 10;
   for (let i = 0; i < coils; i++) {
@@ -150,13 +150,13 @@ function gearShape(teeth: number, module: number, internal = false): Shape | Pat
   const pitch = (teeth * module) / 2, add = module * (internal ? 0.85 : 0.95), ded = module * (internal ? 1.05 : 1.15);
   const inner = internal ? pitch - add : pitch - ded, outer = internal ? pitch + ded : pitch + add;
   const s = internal ? new Path() : new Shape(), step = TAU / teeth;
-  // half tooth angle at the root, pitch and tip, with a little backlash
-  const root = step * (internal ? 0.13 : 0.36), mid = step * (internal ? 0.265 : 0.235), tip = step * (internal ? 0.38 : 0.11);
+  // Half angle at the inner, pitch and outer radius, with a little backlash. For a ring gear this is the gap between teeth.
+  const root = step * (internal ? 0.4 : 0.36), mid = step * (internal ? 0.268 : 0.235), tip = step * (internal ? 0.14 : 0.11);
   const at = (r: number, a: number, first = false) => { const x = Math.cos(a) * r, y = Math.sin(a) * r; if (first) s.moveTo(x, y); else s.lineTo(x, y); };
   for (let i = 0; i < teeth; i++) {
     const a = i * step;
-    at(inner, a - root, i === 0); at((inner + pitch) / 2, a - (root + mid) / 2 * (internal ? 1.02 : 0.96)); at(pitch, a - mid); at((pitch + outer) / 2, a - (mid + tip) / 2 * 1.04); at(outer, a - tip);
-    at(outer, a); at(outer, a + tip); at((pitch + outer) / 2, a + (mid + tip) / 2 * 1.04); at(pitch, a + mid); at((inner + pitch) / 2, a + (root + mid) / 2 * (internal ? 1.02 : 0.96)); at(inner, a + root);
+    at(inner, a - root, i === 0); at((inner + pitch) / 2, a - ((root + mid) / 2) * 0.97); at(pitch, a - mid); at((pitch + outer) / 2, a - (mid + tip) / 2 * 1.04); at(outer, a - tip);
+    at(outer, a); at(outer, a + tip); at((pitch + outer) / 2, a + (mid + tip) / 2 * 1.04); at(pitch, a + mid); at((inner + pitch) / 2, a + ((root + mid) / 2) * 0.97); at(inner, a + root);
   }
   s.closePath();
   return s;
@@ -167,8 +167,8 @@ const slab = (s: Shape, z0: number, z1: number, bevel = 0.012, curveSegments = 4
 
 function gearbox(): Group {
   const S = 18, P = 15, R = 48, m = 0.043, orbit = ((S + P) * m) / 2;
-  const steel = metal(0xa9bac6, 0.24), dark = metal(0x222b34, 0.4), brass = metal(0xe0a955, 0.27), bright = metal(0xe6eef4, 0.15), blue = metal(0x2f6f9c, 0.34, 0.85);
-  const cyan = glow(0x35e0ff, 1.6), amber = glow(0xffb347, 1.7);
+  const steel = metal(0x93a5b2, 0.36), dark = metal(0x222b34, 0.45), brass = metal(0xc98f3f, 0.36), bright = metal(0xc9d6df, 0.26), blue = metal(0x2f6f9c, 0.34, 0.85);
+  const cyan = glow(0x35e0ff, 1.2), amber = glow(0xffb347, 1.2);
   const g = new Group(), w = 0.55; // sun speed, rad/s
   const carrierSpeed = (w * S) / (S + R), planetSpeed = -((w - carrierSpeed) * S) / P;
 
@@ -241,8 +241,10 @@ function blade(len: number): BufferGeometry {
 
 function drone(): Group {
   const shell = metal(0x2a3642, 0.36, 0.7), carbon = metal(0x10161b, 0.5, 0.55), steel = metal(0xb4c3ce, 0.24), light = metal(0xd8e2ea, 0.3, 0.6), lens = metal(0x0a1a2a, 0.05, 0.9);
-  const cyan = glow(0x35e0ff, 2), amber = glow(0xffb347, 2.2), prop = metal(0x3d4c59, 0.35, 0.6);
-  for (const m of [prop]) m.side = DoubleSide;
+  const cyan = glow(0x35e0ff, 2.8), amber = glow(0xffb347, 2.8), prop = metal(0x3d4c59, 0.35, 0.6);
+  prop.side = DoubleSide;
+  const blur = glass(0x35e0ff, 0.045);
+  blur.userData.fx = true;
   const g = new Group();
 
   const body = mesh(new SphereGeometry(0.36, 48, 28).scale(1, 0.4, 1.35), shell);
@@ -280,7 +282,7 @@ function drone(): Group {
     const p = part(`Propeller ${i + 1}`, [0, 0.75, 0], mesh(new CylinderGeometry(0.026, 0.036, 0.045, 24), light));
     for (let b = 0; b < 3; b++) p.add(mesh(blade(0.35).rotateY((b / 3) * TAU), prop));
     // the blur you would see at speed
-    p.add(mesh(ring(0.05, 0.385, -0.001, 0.001, 0.0005, 64).rotateX(Math.PI / 2), glass(0x35e0ff, 0.045)));
+    p.add(mesh(ring(0.05, 0.385, -0.001, 0.001, 0.0005, 64).rotateX(Math.PI / 2), blur));
     spin.add(p);
     g.add(spin);
   });
@@ -315,8 +317,8 @@ function sticker(size: number, r: number): BufferGeometry {
 function cube(): Group {
   const body = metal(0x121a21, 0.3, 0.75), steel = metal(0xaebdc8, 0.22), core = glow(0x35e0ff, 2.2, true);
   // lit from within rather than painted, so it belongs in this room
-  const face = (color: number, k = 0.55) => new MeshStandardMaterial({ color: new Color(color).multiplyScalar(0.5), emissive: color, emissiveIntensity: k, roughness: 0.25, metalness: 0.1 });
-  const faces = [face(0xff8a1e), face(0xff2e55), face(0xd9f7ff, 0.5), face(0xffcf3a, 0.5), face(0x19c8ff), face(0x1fe0a0, 0.45)];
+  const face = (color: number, k = 0.6) => new MeshStandardMaterial({ color: new Color(color).multiplyScalar(0.22), emissive: color, emissiveIntensity: k, roughness: 0.25, metalness: 0.1 });
+  const faces = [face(0xff8a1e), face(0xff2e55), face(0xc9f0ff, 0.6), face(0xffcf3a, 0.5), face(0x19b8ff), face(0x1fe0a0, 0.5)];
   const pitch = 0.62, size = 0.6, geo = new RoundedBoxGeometry(size, size, size, 4, 0.055), tile = sticker(0.47, 0.07);
   const turn: [number, number, number][] = [[0, Math.PI / 2, 0], [0, -Math.PI / 2, 0], [-Math.PI / 2, 0, 0], [Math.PI / 2, 0, 0], [0, 0, 0], [0, Math.PI, 0]];
   const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];

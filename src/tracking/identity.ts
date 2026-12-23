@@ -19,9 +19,9 @@ export class HandAssigner {
   /** Coordinates are in raw image widths (y scaled by the same factor). Returns indices into `d`, -1 = none. */
   assign(d: readonly Detection[], t: number): Record<Side, number> {
     const out: Record<Side, number> = { left: -1, right: -1 };
-    const idx = dedupe(d);
     for (const s of ['left', 'right'] as const) if (t - this.slots[s].t > MEMORY_MS) this.slots[s].live = false;
     const L = this.slots.left, R = this.slots.right;
+    const idx = dedupe(d, L.live && R.live);
     const dist = (s: Side, i: number) => {
       const k = this.slots[s], dt = Math.min(0.1, (t - k.t) / 1000);
       return Math.hypot(d[i].x - k.x - k.vx * dt, d[i].y - k.y - k.vy * dt);
@@ -91,11 +91,14 @@ export class HandAssigner {
 }
 
 /** The detector sometimes reports one hand twice. Keep the better of two that sit on top of each other. */
-function dedupe(d: readonly Detection[]): number[] {
+function dedupe(d: readonly Detection[], bothKnown: boolean): number[] {
   const idx = d.map((_, i) => i).sort((a, b) => d[b].score - d[a].score).slice(0, 2);
   if (idx.length < 2) return idx;
   const [a, b] = idx;
   const near = Math.hypot(d[a].x - d[b].x, d[a].y - d[b].y);
   const ratio = d[a].size / (d[b].size || 1e-6);
-  return near < 0.3 * Math.min(d[a].size, d[b].size) && ratio > 0.6 && ratio < 1.67 ? [a] : idx;
+  // Two hands already followed separately may really touch or cross. A newcomer on top of a hand is suspicious,
+  // and an uncertain one is nearly always the same hand again.
+  const overlap = bothKnown ? 0.2 : Math.min(d[a].score, d[b].score) < 0.85 ? 0.6 : 0.35;
+  return near < overlap * Math.min(d[a].size, d[b].size) && ratio > 0.6 && ratio < 1.67 ? [a] : idx;
 }

@@ -1,5 +1,8 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Object3D } from 'three';
 import { LoadError } from './files';
+import embindShim from './embind-shim.js?raw';
+
+let shimUrl: string | undefined;
 
 export interface CadNode { name: string; meshes: number[]; children: CadNode[] }
 export interface CadMesh {
@@ -72,7 +75,7 @@ export class CadImporter {
       };
       w.onerror = (ev) => { ev.preventDefault?.(); fail(new Error('crash')); };
       signal.addEventListener('abort', cancel, { once: true });
-      w.postMessage({ id, base: new URL('vendor/occt/', document.baseURI).href, format, data, ...d }, [data]);
+      w.postMessage({ id, shim: (shimUrl ??= URL.createObjectURL(new Blob([embindShim], { type: 'text/javascript' }))), base: new URL('vendor/occt/', document.baseURI).href, format, data, ...d }, [data]);
     });
     return done.finally(() => {
       clearInterval(tick);

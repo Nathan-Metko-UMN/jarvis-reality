@@ -2,7 +2,8 @@ const { app, BrowserWindow, protocol, session, shell, Menu, powerSaveBlocker } =
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
-const ROOT = path.join(__dirname, '..', 'dist');
+// JARVIS_DIST lets tests run another build; ignored in the packaged app.
+const ROOT = path.resolve((!app.isPackaged && process.env.JARVIS_DIST) || path.join(__dirname, '..', 'dist'));
 const ORIGIN = 'app://jarvis';
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -73,11 +74,11 @@ else {
     Menu.setApplicationMenu(null);
     protocol.handle('app', serve);
     const ours = (wc, origin) => (origin || wc?.getURL() || '').startsWith(ORIGIN);
-    // Camera and fullscreen only; the microphone is never used.
+    // Camera, microphone (voice instrument only) and fullscreen; nothing else.
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb, d) =>
-      cb(ours(wc, d.requestingUrl) && (perm === 'fullscreen' || (perm === 'media' && !(d.mediaTypes ?? []).includes('audio')))));
-    session.defaultSession.setPermissionCheckHandler((wc, perm, origin, d) =>
-      ours(wc, origin) && (perm === 'fullscreen' || (perm === 'media' && d.mediaType !== 'audio')));
+      cb(ours(wc, d.requestingUrl) && (perm === 'fullscreen' || perm === 'media')));
+    session.defaultSession.setPermissionCheckHandler((wc, perm, origin) =>
+      ours(wc, origin) && (perm === 'fullscreen' || perm === 'media'));
     powerSaveBlocker.start('prevent-display-sleep');
     createWindow();
   });

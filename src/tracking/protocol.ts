@@ -31,7 +31,8 @@ export const POSE_POINTS = [11, 12, 13, 14, 15, 16] as const;
 export type Delegate = 'GPU' | 'CPU';
 export type ToWorker =
   | { type: 'init'; wasmBase: string; modelBase: string; delegate: Delegate }
-  | { type: 'frame'; frame: VideoFrame | ImageBitmap; ts: number };
+  /** forget: drop the hands being followed and look for new ones in this frame */
+  | { type: 'frame'; frame: VideoFrame | ImageBitmap; ts: number; forget?: boolean };
 export type FromWorker =
   | { type: 'progress'; message: string }
   | { type: 'ready'; delegate: Delegate }

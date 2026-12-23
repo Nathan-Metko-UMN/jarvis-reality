@@ -22,7 +22,7 @@ const FLEX = [1.4, 1.83, 1.13];
 const FAN = [-1.5, -0.5, 0.5, 1.5];
 const CMC = [-0.24, 0.2, -0.1];
 const THUMB = [0.38, 0.32, 0.27];
-const THUMB_OPEN = [-0.9, 0.91, -0.155], THUMB_CURLED = [0.02, 0.6, -0.44];
+const THUMB_OPEN = [-0.8, 0.98, -0.19], THUMB_CURLED = [0.02, 0.6, -0.44];
 const RAW_PALM = (Math.hypot(0.24, 0.82) + Math.hypot(0.02, 0.86) + Math.hypot(0.34, 0.7)) / 3;
 const SCALE = PALM_SIZE / RAW_PALM;
 const TOUCH = 0.12, THUMB_REACH = 0.93;

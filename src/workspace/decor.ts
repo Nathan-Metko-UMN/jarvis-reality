@@ -87,7 +87,7 @@ void main() {
   c += band(r, .90, .016, f) * step(.6, fract(a * 48.)) * (.20 + .8 * done);
   c += band(r, .62, .008, f) * step(fract(a * 3. - uTime * .7), .55) * .8;
   c += exp(-abs(r - .78) * 13.) * .16 * (.3 + done);
-  gl_FragColor = vec4(uColor * c * uAlpha, 1.); ${TAIL}
+  gl_FragColor = vec4(uColor, min(1., c * uAlpha)); ${TAIL}
 }`;
 
 export class Dial {
@@ -96,7 +96,7 @@ export class Dial {
   constructor(color: Color, plane: PlaneGeometry) {
     this.material = new ShaderMaterial({
       uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uProgress: { value: 0 }, uColor: { value: color } },
-      vertexShader: RING_VERT, fragmentShader: DIAL_FRAG, depthTest: false, ...additive,
+      vertexShader: RING_VERT, fragmentShader: DIAL_FRAG, depthTest: false, depthWrite: false, transparent: true, // not additive: it has to stay red on a bright model
     });
     this.mesh = new Mesh(plane, this.material);
     this.mesh.renderOrder = 60; this.mesh.visible = false;
@@ -151,9 +151,9 @@ class Label {
     let shown = name;
     while (shown.length > 4 && c.measureText(shown).width > 890) shown = `${shown.slice(0, -2).trimEnd()}…`;
     c.fillText(shown, 104, 134);
-    c.font = `400 38px ${font}`; c.fillStyle = '#7fe9ff';
-    c.fillText(detail, 104, 212);
-    if (tag) { c.fillStyle = '#ffb347'; c.textAlign = 'right'; c.fillText(tag, 1000, 212); c.textAlign = 'left'; }
+    c.font = `400 44px ${font}`; c.fillStyle = '#7fe9ff';
+    c.fillText(detail, 104, 216);
+    if (tag) { c.fillStyle = '#ffb347'; c.textAlign = 'right'; c.fillText(tag, 1000, 216); c.textAlign = 'left'; }
     this.texture.needsUpdate = true;
   }
   update(visible: boolean, dt: number): void {
@@ -167,7 +167,7 @@ class Label {
 interface Frame { mesh: Mesh; material: ShaderMaterial; model: Model | null; alpha: number }
 
 const nf = new Intl.NumberFormat('en-US');
-const measure = (n: number) => (n >= 1000 ? nf.format(Math.round(n)) : n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toPrecision(2));
+const measure = (n: number) => (n >= 1000 ? nf.format(Math.round(n)) : String(Number(n.toPrecision(3))));
 
 export function detailText(m: Model): string {
   const s = m.asset.size, u = m.asset.unit;
@@ -194,7 +194,7 @@ export class Decor {
     });
     this.ring = new Mesh(this.plane, this.ringMat);
     this.ring.rotation.x = -Math.PI / 2; this.ring.visible = false; this.ring.renderOrder = 5;
-    this.deleting = new Dial(new Color(0xff5236), this.plane);
+    this.deleting = new Dial(new Color(0xff3a1c), this.plane);
     this.loading = new Dial(CYAN, this.plane);
     this.group.add(this.ring, this.deleting.mesh, this.loading.mesh);
     if (this.label) this.group.add(this.label.mesh);
@@ -253,7 +253,7 @@ export class Decor {
       if (sel) this.label.set(sel.name, detailText(sel), sel.asset.parts.length > 1 ? `${nf.format(sel.asset.parts.length)} parts` : '');
       this.label.update(sel !== null, dt);
       if (r && this.label.mesh.visible) {
-        const wh = worldHalf(r, tmp), away = Math.max(0.5, (eye.z - r.position.z) / 6), width = 0.42 * screen.height * away * 1.05;
+        const wh = worldHalf(r, tmp), away = Math.max(0.5, (eye.z - r.position.z) / 6), width = 0.5 * screen.height * away;
         // keep the tag inside the picture: anchor at the upper right corner, slide left near the edge
         const edge = eye.x + (screen.width / 2 - eye.x) * away - width - 0.05 * away, top = eye.y + (screen.height / 2 - eye.y) * away - width * 0.3;
         this.label.mesh.position.set(Math.min(r.position.x + wh.x * 0.55, edge), Math.min(r.position.y + wh.y + 0.04, top), r.position.z);

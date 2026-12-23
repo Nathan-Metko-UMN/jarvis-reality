@@ -1,21 +1,23 @@
 /** Gesture state machines. Pure logic: fed plain numbers, unit-tested, no Three.js and no audio. */
 import type { FrameContext, HandState, ScreenInfo, Side, Vec3 } from '../core/types';
 import { clamp, damp, lerp } from '../core/math';
-import { armLift, grooveDensity, handLift, stageDistance, toStage } from './mapping';
+import { armLift, grooveDensity, handLift, stageDistance, toPx, toStage } from './mapping';
 
 /** How long a hand may be untracked before its sound lets go (on top of the tracker's own grace). */
 export const LOSS_HOLD = 0.45;
 const RESUME = 0.22;
+/** seconds between the point where a pinch lets go and the moment the tracker is sure of it */
+const LET_GO = 0.06, TRAIL = 12;
 const TIPS = [4, 8, 12, 16, 20];
 const tmp = { x: 0, y: 0 };
 
 /**
- * One hand as the instruments see it. While the hand works the loop box / UI, or tracking drops out for a moment,
+ * One hand as the instruments see it. While the hand works the UI, or tracking drops out for a moment,
  * the values FREEZE instead of vanishing, then ease back, so sustained sound neither cuts nor jumps.
  */
 export class HandInput {
   state: 'gone' | 'live' | 'held' = 'gone';
-  /** loop box, UI or a switch gesture owns this hand */
+  /** the UI, a switch gesture or a build-up owns this hand */
   captured = false;
   /** Set by the instrument: mid-grab, must not be captured. */
   engaged = false;
@@ -25,6 +27,12 @@ export class HandInput {
   readonly palm: Vec3 = { x: 0, y: 0, z: 0 };
   readonly pinchPoint: Vec3 = { x: 0, y: 0, z: 0 };
   readonly tips: Vec3[] = TIPS.map(() => ({ x: 0, y: 0, z: 0 }));
+  readonly wrist: Vec3 = { x: 0, y: 0, z: 0 };
+  /** The same points as the user sees them, in window pixels (see `project`). */
+  readonly at = { palm: { x: 0, y: 0 }, pinch: { x: 0, y: 0 }, wrist: { x: 0, y: 0 }, tips: TIPS.map(() => ({ x: 0, y: 0 })) };
+  /** Where the pinch was just before the fingers opened: opening them drags the point along. */
+  readonly let = { x: 0, y: 0, z: 0 };
+  private readonly trail = Array.from({ length: TRAIL }, () => ({ x: 0, y: 0, z: 0, at: -1 })); private head = 0; private clock = 0;
   /** Index pinch, continuous across short tracking loss. */
   grip = false; gripStart = false; gripEnd = false;
   fist = false; fistStart = false;
@@ -34,6 +42,8 @@ export class HandInput {
   constructor(readonly side: Side) {}
   get usable(): boolean { return this.state !== 'gone'; }
   get live(): boolean { return this.state === 'live'; }
+  /** live and past the glide that follows a dropout: its movement is the user's */
+  get steady(): boolean { return this.state === 'live' && this.ease >= 1; }
 
   reset(): void {
     this.state = 'gone'; this.captured = this.engaged = this.grip = this.gripStart = this.gripEnd = false;
@@ -41,7 +51,7 @@ export class HandInput {
   }
 
   update(h: HandState, captured: boolean, dt: number, s: ScreenInfo): void {
-    this.raw = h; this.captured = captured;
+    this.raw = h; this.captured = captured; this.clock += dt;
     this.gripStart = this.gripEnd = this.fistStart = false;
     const down = h.present && h.pinch[0].down;
     const pressed = down && !this.prevDown;
@@ -52,21 +62,39 @@ export class HandInput {
       this.state = 'live'; this.lostFor = 0;
       this.follow(h, dt, s);
       // After a dropout the tracker may need a few frames to see the pinch again.
-      if (pressed && !this.grip) this.grip = this.gripStart = true;
-      else if (!down && this.grip && this.ease > 0.35) { this.grip = false; this.gripEnd = true; }
+      if (pressed && !this.grip) { this.grip = this.gripStart = true; for (const p of this.trail) p.at = -1; }
+      else if (!down && this.grip && this.ease > 0.35) { this.grip = false; this.gripEnd = true; this.letGo(); }
+      if (this.grip && down) this.remember();
       this.updateFist(h, dt);
     } else if (this.state !== 'gone') {
       this.state = 'held'; this.speed = 0;
       if (!h.present) this.lostFor += dt;
       if (this.lostFor > LOSS_HOLD) {
         this.state = 'gone'; this.engaged = false; this.fist = false; this.fistFor = 0;
-        if (this.grip) { this.grip = false; this.gripEnd = true; }
+        if (this.grip) { this.grip = false; this.gripEnd = true; this.letGo(); }
       }
     }
   }
 
+  project(eye: Vec3, s: ScreenInfo): void {
+    const a = this.at;
+    toPx(this.palm, eye, s, a.palm); toPx(this.pinchPoint, eye, s, a.pinch); toPx(this.wrist, eye, s, a.wrist);
+    for (let i = 0; i < 5; i++) toPx(this.tips[i], eye, s, a.tips[i]);
+  }
+
+  private remember(): void {
+    const p = this.trail[this.head]; this.head = (this.head + 1) % TRAIL;
+    p.x = this.px; p.y = this.py; p.z = this.z; p.at = this.clock;
+  }
+  private letGo(): void {
+    const o = this.let; let best = -1;
+    o.x = this.px; o.y = this.py; o.z = this.z;
+    for (const p of this.trail) if (p.at > best && p.at <= this.clock - LET_GO) { best = p.at; o.x = p.x; o.y = p.y; o.z = p.z; }
+  }
+
   private updateFist(h: HandState, dt: number): void {
-    const closed = h.gesture === 'fist' || h.openness < 0.2, open = h.gesture !== 'fist' && h.openness > 0.42;
+    const e = h.extended, up = e[1] || e[2] || e[3] || e[4]; // a pointing hand is nearly as closed as a fist
+    const closed = h.gesture === 'fist' || (!up && h.openness < 0.2), open = h.gesture !== 'fist' && (up || h.openness > 0.42);
     this.fistFor = closed ? this.fistFor + dt : 0;
     this.openFor = open ? this.openFor + dt : 0;
     if (!this.fist && this.fistFor > 0.05) this.fist = this.fistStart = true;
@@ -78,7 +106,7 @@ export class HandInput {
     const k = this.ease >= 1 ? 1 : damp(lerp(7, 55, this.ease), dt);
     const mix = (a: number, b: number) => a + (b - a) * k;
     const mix3 = (o: Vec3, p: Vec3) => { o.x += (p.x - o.x) * k; o.y += (p.y - o.y) * k; o.z += (p.z - o.z) * k; };
-    mix3(this.palm, h.palm); mix3(this.pinchPoint, h.pinchPoint);
+    mix3(this.palm, h.palm); mix3(this.pinchPoint, h.pinchPoint); mix3(this.wrist, h.points[0]);
     for (let i = 0; i < 5; i++) { mix3(this.tips[i], h.points[TIPS[i]] ?? h.palm); this.curl[i] = mix(this.curl[i], h.curl[i]); }
     this.roll = mix(this.roll, h.roll); this.spread = mix(this.spread, h.spread); this.openness = mix(this.openness, h.openness);
     toStage(this.palm, s, tmp); this.x = tmp.x; this.y = tmp.y;
@@ -87,53 +115,8 @@ export class HandInput {
   }
 }
 
-// ── loop box ─────────────────────────────────────────────────────────
-export type PressEvent = 'none' | 'tap' | 'hold' | 'overdub' | 'volume';
-export const HOLD_TIME = 0.7;
-/** Vertical travel (fraction of window height) that turns a press into a volume drag. */
-export const DRAG_START = 0.045;
-
-/** Pinch on one loop cell: quick = tap, still for HOLD_TIME = hold, vertical move = volume, middle finger = overdub. */
-export class CellPress {
-  cell = -1; mode: 'idle' | 'pressing' | 'dragging' | 'spent' = 'idle';
-  /** volume change since the drag started, in fractions of window height (caller scales) */
-  drag = 0; time = 0;
-  private y0 = 0; private x0 = 0;
-  /** 0..1 clear countdown; stays 0 for the first moment so taps do not flash it */
-  get holdProgress(): number { return this.mode === 'pressing' ? clamp((this.time - 0.15) / (HOLD_TIME - 0.15)) : 0; }
-  get busy(): boolean { return this.mode !== 'idle'; }
-  cancel(): void { this.mode = 'idle'; this.cell = -1; this.time = this.drag = 0; }
-
-  /** x, y: normalised window position, y DOWN. `hover` = cell under the pinch point or -1. */
-  update(dt: number, present: boolean, index: { down: boolean; pressed: boolean; strength: number },
-    middle: { down: boolean; pressed: boolean; strength: number }, x: number, y: number, hover: number): PressEvent {
-    if (this.mode === 'idle') {
-      if (!present || hover < 0) return 'none';
-      const mid = middle.pressed && (!index.down || middle.strength >= index.strength);
-      if (!mid && !index.pressed) return 'none';
-      this.cell = hover; this.time = 0; this.drag = 0; this.x0 = x; this.y0 = y;
-      this.mode = mid ? 'spent' : 'pressing';
-      return mid ? 'overdub' : 'none';
-    }
-    if (!present) { this.cancel(); return 'none'; }  // lost mid-press: neither toggle nor wipe a loop
-    this.time += dt;
-    if (this.mode === 'spent') { if (!index.down && !middle.down) this.cancel(); return 'none'; }
-    if (this.mode === 'pressing') {
-      // The index fingertip often closes a moment before the middle one does.
-      if (middle.pressed && this.time < 0.18) { this.mode = 'spent'; return 'overdub'; }
-      if (!index.down) { this.mode = middle.down ? 'spent' : 'idle'; return Math.abs(x - this.x0) < 0.12 ? 'tap' : 'none'; }
-      if (Math.abs(y - this.y0) > DRAG_START) { this.mode = 'dragging'; this.y0 = y; this.drag = 0; return 'volume'; }
-      if (this.time >= HOLD_TIME) { this.mode = 'spent'; return 'hold'; }
-      return 'none';
-    }
-    if (!index.down) { this.cancel(); return 'none'; }
-    this.drag = this.y0 - y;
-    return 'volume';
-  }
-}
-
 // ── instrument switching ─────────────────────────────────────────────
-export const SWITCH_HOLD = 0.6;
+export const SWITCH_HOLD = 0.9;
 /** 'rock' = next, 'phone' = previous. Flicker-tolerant, needs a still hand, re-arms only after the sign is dropped. */
 export class SwitchGesture {
   progress = 0; dir: 1 | -1 = 1;
@@ -159,8 +142,8 @@ export class SwitchGesture {
 }
 
 // ── arm FX ───────────────────────────────────────────────────────────
-export const LIFT_HIGH = 0.62;
-const LIFT_EXIT = 0.45;
+export const LIFT_HIGH = 0.78;
+const LIFT_EXIT = 0.5;
 const LIFT_LOW = 0.18;
 /** Seconds from the start of the build-up to full intensity. */
 export const BUILD_TIME = 7;
@@ -181,7 +164,7 @@ export class ArmFxMachine {
     if (this.state === 'idle') {
       const up = left !== null && right !== null && left > LIFT_HIGH && right > LIFT_HIGH && !busy && this.cooldown <= 0;
       this.dwell = up ? this.dwell + dt : 0;
-      if (this.dwell < 0.5) return 'none';
+      if (this.dwell < 0.9) return 'none';
       this.state = 'build'; this.build = this.heldTime = this.sinceHigh = this.unknown = 0;
       return 'build';
     }
@@ -198,7 +181,7 @@ export class ArmFxMachine {
   }
   private updateWide(dt: number, spread: number, busy: boolean): void {
     this.wideDwell = spread > 0 && !busy ? this.wideDwell + dt : 0;
-    const target = this.wideDwell > 0.35 ? clamp(spread) : 0;
+    const target = this.wideDwell > 0.8 ? clamp(spread) : 0;
     this.wide += (target - this.wide) * damp(target > this.wide ? 4 : 3, dt);
     if (this.wide < 0.002) this.wide = 0;
   }
@@ -217,8 +200,8 @@ export function readArms(c: FrameContext, skipL: boolean, skipR: boolean, out: {
   if (skipL || skipR) out.spread = 0;
   else if (arms.left.present && arms.right.present) {
     const ext = Math.min(arms.left.extension, arms.right.extension), off = Math.max(Math.abs(arms.left.raise), Math.abs(arms.right.raise));
-    out.spread = off < 0.42 ? clamp((ext - 0.86) / 0.1) : 0;
-  } else out.spread = l && r && sl.y > -0.5 && sr.y > -0.5 ? clamp((stageDistance(sl.x, sl.y, sr.x, sr.y, c.screen) - 0.85) / 0.08) : 0;
+    out.spread = off < 0.42 ? clamp((ext - 0.92) / 0.06) : 0;
+  } else out.spread = l && r && sl.y > -0.5 && sr.y > -0.5 ? clamp((stageDistance(sl.x, sl.y, sr.x, sr.y, c.screen) - 0.9) / 0.06) : 0;
 }
 const sl = { x: 0, y: 0 }, sr = { x: 0, y: 0 };
 
@@ -303,7 +286,7 @@ export class GrooveHold {
   /** Returns true when the pattern should be regenerated. */
   update(dt: number, ok: boolean, speed: number, y: number, roll: number, styles: number): boolean {
     if (!this.active) {
-      this.progress = ok && speed < 2.2 ? this.progress + dt / 0.4 : Math.max(0, this.progress - dt * 6);
+      this.progress = ok && speed < 2.2 ? this.progress + dt / 0.6 : Math.max(0, this.progress - dt * 6);
       if (this.progress < 1) return false;
       this.active = true; this.bad = 0; this.rollArmed = Math.abs(roll) < 0.35;
       this.density = -1;
@@ -317,9 +300,80 @@ export class GrooveHold {
       this.rollArmed = false; changed = true;
       this.style = (this.style + (roll < 0 ? 1 : -1) + styles) % styles;
     }
+    if (speed > 4) return changed; // a hand on its way out must not drag the beat along
     // 12 steps with hysteresis, so tremor does not keep re-rolling the pattern
     const d = grooveDensity(y);
     if (this.density < 0 || Math.abs(d - this.density) > 1 / 14) { this.density = Math.round(d * 12) / 12; changed = true; }
     return changed;
+  }
+}
+
+// ── strings ──────────────────────────────────────────────────────────
+/** Fingers of one hand: 0..4 the fingertips, 5 the pinch point. */
+export const PROBES = 6;
+/** Remembers on which side of ONE string every probe of both hands was, and reports when it has crossed it. */
+export class CrossingWatch {
+  /** -1 / +1, 0 = not seen yet */
+  private readonly side = new Int8Array(PROBES * 2);
+  private readonly quiet = [0, 0];
+  /** where along the string (0..1) and when within the frame (0..1) the last reported crossing happened */
+  u = 0; t = 0;
+  tick(dt: number): void { this.quiet[0] -= dt; this.quiet[1] -= dt; }
+  forget(probe: number): void { this.side[probe] = 0; }
+  /**
+   * Tests the whole path of the probe during the frame, so no speed is too fast. All in pixels: string before
+   * (a0-b0) and now (a1-b1), probe before (p0) and now (p1). `slack`: how far past the string it must get, which keeps
+   * a finger trembling on the string from re-plucking it.
+   */
+  test(probe: number, a0: P, b0: P, a1: P, b1: P, p0: P, p1: P, slack: number): boolean {
+    const now = across(a1, b1, p1), was = this.side[probe];
+    if (Math.abs(now) < slack) return false;
+    const s = now > 0 ? 1 : -1;
+    this.side[probe] = s;
+    if (!was || was === s) return false;
+    const before = across(a0, b0, p0), t = before * now < 0 ? before / (before - now) : 1;
+    this.u = along(a0, b0, p0) * (1 - t) + along(a1, b1, p1) * t; this.t = t;
+    const hand = probe < PROBES ? 0 : 1;
+    if (this.u < 0 || this.u > 1 || this.quiet[hand] > 0) return false;
+    this.quiet[hand] = 0.1; // the other fingers of the same hand follow right behind
+    return true;
+  }
+}
+type P = { x: number; y: number };
+/** signed distance of p from the line a-b */
+export const across = (a: P, b: P, p: P): number => ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / (Math.hypot(b.x - a.x, b.y - a.y) || 1);
+/** position of p along a-b, 0 at a, 1 at b */
+export const along = (a: P, b: P, p: P): number => ((b.x - a.x) * (p.x - a.x) + (b.y - a.y) * (p.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1);
+
+// ── chords ───────────────────────────────────────────────────────────
+export const SHAPE_HOLD = 0.08;
+/** Finger shape -> 0 silence, 1..5 fingers up, 6 rock (index + pinky), 7 pinky. The thumb only tells 4 from 5: it is the least reliable finger. */
+export function handShape(up: ArrayLike<boolean>): number {
+  const n = +up[1] + +up[2] + +up[3] + +up[4];
+  if (up[4] && !up[2] && !up[3]) return up[1] ? 6 : 7;
+  return n === 4 && up[0] ? 5 : n;
+}
+/** A shape counts once it has been held for SHAPE_HOLD: opening a hand passes through its neighbours. */
+export class ShapeLatch {
+  shape = 0;
+  private next = 0; private held = 0;
+  reset(): void { this.shape = this.next = this.held = 0; }
+  update(dt: number, seen: number): boolean {
+    this.held = seen === this.next ? this.held + dt : 0;
+    this.next = seen;
+    if (seen === this.shape || this.held < SHAPE_HOLD) return false;
+    this.shape = seen;
+    return true;
+  }
+}
+
+// ── voice ────────────────────────────────────────────────────────────
+/** A height split into steps; an edge has to be passed clearly before the step changes. */
+export class Stepper {
+  constructor(private readonly edges: readonly number[], public step = 0, private readonly margin = 0.035) {}
+  update(v: number): number {
+    while (this.step < this.edges.length && v > this.edges[this.step] + this.margin) this.step++;
+    while (this.step > 0 && v < this.edges[this.step - 1] - this.margin) this.step--;
+    return this.step;
   }
 }

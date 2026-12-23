@@ -12,6 +12,8 @@ export const FIT = 2.2;
 export const EXPLODE_RANGE = 4;
 const MAX_VERTICES = 32e6;
 const SLICE_MS = 10;
+/** vertices between checks of the time slice */
+const BATCH = 1 << 16;
 
 /** One draw call. `anchor` = the animated node it rides on, null = the model itself. */
 export interface Chunk { geometry: BufferGeometry; material: Material; lines: BufferGeometry | null }
@@ -156,6 +158,7 @@ export async function buildAsset(input: BuildInput, geometry: GeometryClient, on
     const p = it.mesh.geometry.getAttribute('position'), box = boxes[it.part];
     vertices += p.count;
     for (let i = 0; i < p.count; i++) {
+      if (i % BATCH === BATCH - 1) await breathe();
       v.fromBufferAttribute(p, i).applyMatrix4(it.toRoot);
       if (Number.isFinite(v.x + v.y + v.z)) box.expandByPoint(v);
     }
@@ -181,7 +184,7 @@ export async function buildAsset(input: BuildInput, geometry: GeometryClient, on
   let partBoxes = boxes;
   asset.parts = partObjects.map((o) => o.name || 'Part');
   if (items.length === 1) {
-    const s = await splitSingle(items[0], geometry);
+    const s = await splitSingle(items[0], geometry, breathe);
     if (s) { split = s.ofTriangle; partBoxes = s.boxes; asset.parts = s.boxes.map((_, i) => `${asset.parts[0] ?? 'Part'} ${i + 1}`); }
   }
   const offsets = explodeOffsets(partBoxes.map((b) => b.clone().applyMatrix4(fit)), asset.half, partObjects, split !== null);
@@ -215,7 +218,7 @@ export async function buildAsset(input: BuildInput, geometry: GeometryClient, on
   let done = 0;
   const target = new Map<Object3D | null, Mesh[]>();
   for (const b of buckets.values()) {
-    const g = mergeBucket(b, fit, offsets, split, rootInv);
+    const g = await mergeBucket(b, fit, offsets, split, rootInv, breathe);
     const material = b.bake ? bakedMaterial(b.material as MeshStandardMaterial) : b.material;
     const mesh = new Mesh(g, material);
     mesh.userData.chunk = asset.chunks.length;
@@ -302,11 +305,14 @@ export function chooseClips(clips: AnimationClip[]): AnimationClip[] {
 }
 
 /** A model that is one solid piece can still be taken apart: loose shells first, then CAD faces. */
-async function splitSingle(it: Item, client: GeometryClient): Promise<{ ofTriangle: Uint32Array; boxes: Box3[] } | null> {
+async function splitSingle(it: Item, client: GeometryClient, breathe: () => Promise<void>): Promise<{ ofTriangle: Uint32Array; boxes: Box3[] } | null> {
   const g = it.mesh.geometry, p = g.getAttribute('position'), tris = ((g.index ? g.index.count : p.count) / 3) | 0;
   if (tris < 2 || tris > 4e6 || it.anchor) return null;
   const position = new Float32Array(p.count * 3), v = new Vector3();
-  for (let i = 0; i < p.count; i++) v.fromBufferAttribute(p, i).applyMatrix4(it.toRoot).toArray(position, i * 3);
+  for (let i = 0; i < p.count; i++) {
+    if (i % BATCH === BATCH - 1) await breathe();
+    v.fromBufferAttribute(p, i).applyMatrix4(it.toRoot).toArray(position, i * 3);
+  }
   const index = g.index ? Uint32Array.from(g.index.array) : null;
   let { ofTriangle, count } = await client.run('shells', { position, index });
   const faces = it.mesh.userData.faces as Uint32Array | undefined;
@@ -399,7 +405,7 @@ function attributeKey(g: BufferGeometry, m: Material): string {
 
 const i16 = (x: number) => Math.round(Math.max(-1, Math.min(1, x)) * 32767);
 
-function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: Uint32Array | null, rootInv: Matrix4): BufferGeometry {
+async function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: Uint32Array | null, rootInv: Matrix4, breathe: () => Promise<void>): Promise<BufferGeometry> {
   const n = b.vertices, first = b.segments[0].item.mesh.geometry, mat = b.material as MeshStandardMaterial;
   const position = new Float32Array(n * 3), normal = new Int16Array(n * 4), explode = new Int16Array(n * 4), index = n > 65535 ? new Uint32Array(b.indices) : new Uint16Array(b.indices);
   const uvs = b.bake ? [] : ['uv', 'uv1', 'uv2', 'uv3'].filter((a) => first.getAttribute(a)).map((name) => ({ name, out: new Float32Array(n * 2) }));
@@ -431,6 +437,7 @@ function mergeBucket(b: Bucket, fit: Matrix4, offsets: Vector3[], split: Uint32A
     if (b.anchor) off.applyMatrix3(undoFit).applyMatrix3(linear).multiplyScalar(scaleOfAnchor);
     const ex = i16(off.x / EXPLODE_RANGE), ey = i16(off.y / EXPLODE_RANGE), ez = i16(off.z / EXPLODE_RANGE);
     for (let i = 0; i < count; i++) {
+      if (i % BATCH === BATCH - 1) await breathe();
       const j = at(i), o = vo + i;
       v.fromBufferAttribute(p, j).applyMatrix4(M);
       position[o * 3] = v.x; position[o * 3 + 1] = v.y; position[o * 3 + 2] = v.z;

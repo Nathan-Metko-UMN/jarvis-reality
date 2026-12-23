@@ -12,8 +12,8 @@
   const scope = self as any;
   let occt: Promise<Occt> | null = null;
 
-  const boot = (base: string): Promise<Occt> => {
-    scope.importScripts(base + 'occt-import-js.js');
+  const boot = (base: string, shim: string): Promise<Occt> => {
+    scope.importScripts(shim, base + 'occt-import-js.js');
     return scope.occtimportjs({ locateFile: (f: string) => base + f, print: () => {}, printErr: () => {} });
   };
 
@@ -31,10 +31,10 @@
     return { linearUnit: 'millimeter', label: 'mm' };
   };
 
-  scope.onmessage = async (ev: MessageEvent<{ id: number; base: string; format: string; data: ArrayBuffer; linear: number; angular: number }>) => {
-    const { id, base, format, linear, angular } = ev.data;
+  scope.onmessage = async (ev: MessageEvent<{ id: number; base: string; shim: string; format: string; data: ArrayBuffer; linear: number; angular: number }>) => {
+    const { id, base, shim, format, linear, angular } = ev.data;
     try {
-      const lib = await (occt ??= boot(base));
+      const lib = await (occt ??= boot(base, shim));
       scope.postMessage({ id, stage: 'read' });
       const data = new Uint8Array(ev.data.data), unit = unitOf(format, data);
       const r = lib.ReadFile(format, data, { linearUnit: unit.linearUnit, linearDeflectionType: 'bounding_box_ratio', linearDeflection: linear, angularDeflection: angular });

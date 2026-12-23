@@ -47,7 +47,7 @@ export function createSimTracker(): SimTracker {
       synthesizeHand(side, pose, points, m.pinchAmount);
       // Slide the hand so that its pinch point lies exactly under the mouse, seen from the current eye.
       const px = (points[12] + points[24]) / 2, py = (points[13] + points[25]) / 2, pz = (points[14] + points[26]) / 2;
-      effectiveEye(core.head.state.eye, core.settings.parallax, eye);
+      effectiveEye(core.head.state.eye, core.view === 'ar' ? 0 : core.settings.parallax, eye);
       const k = (eye.z - pz) / eye.z;
       const sx = (m.x - 0.5) * core.screen.width * sign, sy = (0.5 - m.y) * core.screen.height;
       const dx = eye.x + (sx - eye.x) * k - px, dy = eye.y + (sy - eye.y) * k - py;
@@ -59,6 +59,8 @@ export function createSimTracker(): SimTracker {
   return {
     get status() { return status; },
     get frame() { return core.frame; },
+    get view() { return core.view; },
+    set view(v) { core.view = v; },
     video: null,
     async start() { setStatus({ kind: 'simulated' }); },
     stop() { core.clear(); poses.left = poses.right = null; head = null; setStatus({ kind: 'idle' }); },
@@ -111,7 +113,7 @@ export function createSimTracker(): SimTracker {
       window.addEventListener('pointerup', (e) => { if (e.button === 0) m.pinch = false; if (e.button === 2) m.fist = false; }, on);
       window.addEventListener('pointercancel', () => { m.pinch = m.fist = false; }, on);
       window.addEventListener('blur', () => { m.pinch = m.fist = m.both = false; }, on);
-      window.addEventListener('keydown', (e) => { if (e.key === 'Shift') m.both = true; }, on);
+      window.addEventListener('keydown', (e) => { if (e.key === 'Shift') m.both = true; if (e.key === 'Alt') e.preventDefault(); }, on);
       window.addEventListener('keyup', (e) => { if (e.key === 'Shift') m.both = false; }, on);
       el.addEventListener('pointerleave', () => { if (!m.pinch && !m.fist) m.inside = false; }, on);
       el.addEventListener('contextmenu', (e) => { if (!onControl(e)) e.preventDefault(); }, on);

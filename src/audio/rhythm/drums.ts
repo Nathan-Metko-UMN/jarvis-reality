@@ -3,10 +3,10 @@ import { STYLE_NAMES, fillPattern, styleIndex, styleSwing } from './patterns';
 import type { RhythmTransport } from './transport';
 import { VARIATIONS, renderVoice } from './voices';
 
-/** Mix position of each voice: level, pan, velocity-to-brightness floor in Hz (full velocity is unfiltered). */
+/** Mix position of each voice: level (mono ones lose 3 dB in the panner), pan, velocity-to-brightness floor in Hz (full velocity is unfiltered). */
 const MIX: Record<DrumName, [level: number, pan: number, dark: number]> = {
-  kick: [0.95, 0, 900], snare: [0.62, 0, 2200], hat: [0.3, 0.22, 7000], openHat: [0.3, 0.22, 6500],
-  clap: [0.55, -0.12, 1800], tom: [0.62, -0.25, 700], rim: [0.42, 0.3, 1800], crash: [0.34, -0.2, 5000],
+  kick: [1.25, 0, 900], snare: [0.62, 0, 2200], hat: [0.3, 0.22, 7000], openHat: [0.3, 0.22, 6500],
+  clap: [0.55, -0.12, 1800], tom: [0.82, -0.25, 700], rim: [0.55, 0.3, 1800], crash: [0.34, -0.2, 5000],
 };
 /** Voices that cut each other: closed hat stops the open one, and a new kick stops the tail of the last. */
 const CHOKES: Partial<Record<DrumName, readonly DrumName[]>> = { hat: ['openHat', 'hat'], openHat: ['openHat', 'hat'], kick: ['kick'], crash: ['crash'] };

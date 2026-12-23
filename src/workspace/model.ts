@@ -1,4 +1,4 @@
-import { AnimationMixer, type Material, Group, LineSegments, Mesh, type MeshStandardMaterial, type Object3D, Quaternion, type Texture, Vector3 } from 'three';
+import { AnimationMixer, type Material, Group, LineSegments, Mesh, type MeshStandardMaterial, type Object3D, Quaternion, type ShaderMaterial, type Texture, Vector3 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, smoothstep } from '../core/math';
 import type { ModelAsset, Spin } from './build';
@@ -13,7 +13,7 @@ const MATERIALISE = 0.85, DISSOLVE = 0.4, GLIDE = 0.28;
 const tmp = new Vector3();
 let counter = 0;
 
-interface Surface { mesh: Mesh; original: Material | Material[]; depth: Mesh | null; lines: LineSegments | null; chunk: number }
+interface Surface { mesh: Mesh; original: Material | Material[]; depth: Mesh | null; lines: LineSegments | null; chunk: number; fx: boolean }
 
 /** One object in the room: a cheap copy of an asset with its own pose, style and effects. */
 export class Model implements Body {
@@ -68,7 +68,8 @@ export class Model implements Body {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(own) : own(mesh.material);
-      this.surfaces.push({ mesh, original: mesh.material, depth: null, lines: null, chunk: (mesh.userData.chunk as number | undefined) ?? -1 });
+      const chunk = (mesh.userData.chunk as number | undefined) ?? -1;
+      this.surfaces.push({ mesh, original: mesh.material, depth: null, lines: null, chunk, fx: asset.chunks[chunk]?.material.userData.fx === true });
     });
     if (asset.clips.length) {
       this.mixer = new AnimationMixer(content);
@@ -116,9 +117,14 @@ export class Model implements Body {
   }
 
   private addLines(): void {
+    // Thousands of additive lines in the same place add up to white: the denser the drawing, the fainter each stroke.
+    const n = this.asset.chunks.reduce((t, c) => t + (c.lines ? c.lines.getAttribute('position').count / 2 : 0), 0);
+    const k = clamp(1.05 - 0.36 * Math.log10(Math.max(1, n / 600)), 0.16, 1);
+    (this.bright as ShaderMaterial).uniforms.uGain.value = 0.9 * k;
+    (this.thin as ShaderMaterial).uniforms.uGain.value = 0.4 * Math.sqrt(k);
     for (const s of this.surfaces) {
       const g = s.chunk >= 0 ? this.asset.chunks[s.chunk]?.lines : null;
-      if (!g || s.lines) continue;
+      if (!g || s.lines || s.fx) continue;
       s.lines = new LineSegments(g, this.bright!);
       s.lines.frustumCulled = false;
       s.lines.renderOrder = 12;
@@ -131,7 +137,8 @@ export class Model implements Body {
     for (const s of this.surfaces) {
       const holo = style === 'hologram', wire = style === 'wireframe';
       // until the edges have been computed (or for skinned meshes, which have none) wireframe shows the hologram
-      const surface = !wire || !s.lines;
+      // stand-ins such as motion blur only make sense with real shading
+      const surface = style === 'original' || (!s.fx && (!wire || !s.lines));
       s.mesh.visible = surface;
       s.mesh.material = style === 'original' ? s.original : this.holo!;
       s.mesh.renderOrder = style === 'original' ? 0 : 11;

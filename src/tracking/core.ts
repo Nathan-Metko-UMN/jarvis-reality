@@ -1,15 +1,17 @@
 /** Everything between raw model output and TrackingFrame. No DOM, no worker: the camera, the simulator and the tests all drive this. */
 import { DEFAULT_SETTINGS } from '../core/settings';
-import type { ScreenInfo, Settings, Side, TrackingFrame } from '../core/types';
+import type { ScreenInfo, Settings, Side, TrackingFrame, ViewName } from '../core/types';
 import { ArmChannel, type WristHint } from './armTracker';
 import { GRACE_MS, HandChannel, toAimAndLocal } from './handChannel';
-import { HandMapper } from './handMapping';
+import { HandMapper, handDistance } from './handMapping';
 import { HeadChannel } from './headTracker';
 import { HandAssigner, type Detection } from './identity';
 import { PALM_POINTS } from './handGeometry';
 import type { RawFace, RawHand, RawPose } from './protocol';
 
 const SIDES: readonly Side[] = ['left', 'right'];
+/** Metres from the camera. Hands further away belong to somebody in the background. */
+const MAX_DISTANCE = 1.2;
 
 export class TrackingCore {
   readonly hands: Record<Side, HandChannel>;
@@ -18,6 +20,7 @@ export class TrackingCore {
   readonly frame: TrackingFrame;
   settings: Readonly<Settings> = DEFAULT_SETTINGS;
   screen: ScreenInfo = { width: 3.32, height: 1.87, pxWidth: 1920, pxHeight: 1080 };
+  private viewName: ViewName = 'room';
   private readonly assigner = new HandAssigner();
   private readonly mapper = new HandMapper();
   private readonly wrists: Record<Side, WristHint> = { left: { x: 0, y: 0, distance: 0, t: -1e9 }, right: { x: 0, y: 0, distance: 0, t: -1e9 } };
@@ -26,6 +29,8 @@ export class TrackingCore {
   private lastHandsAt = -1;
   private handInterval = 33;
   private headDistance = 0.6;
+  /** Hands of somebody in the background are taking up the two places the model has. */
+  strangers = false;
 
   constructor(direct: boolean) {
     this.hands = { left: new HandChannel('left', { direct }), right: new HandChannel('right', { direct }) };
@@ -43,16 +48,29 @@ export class TrackingCore {
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
     this.settings = s;
     this.screen = screen;
-    for (const h of SIDES) this.hands[h].configure(s.smoothing);
+    for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
     this.head.configure(s.smoothing);
   }
 
+  get view() { return this.viewName; }
+  set view(v: ViewName) {
+    if (v === this.viewName) return;
+    this.viewName = v;
+    this.configure(this.settings, this.screen);
+  }
+
   /** t: capture time, now: arrival time, both performance.now() ms */
-  pushHands(raw: readonly RawHand[], width: number, height: number, t: number, now: number) {
+  pushHands(all: readonly RawHand[], width: number, height: number, t: number, now: number) {
     if (this.lastHandsAt >= 0) this.handInterval += (Math.min(500, now - this.lastHandsAt) - this.handInterval) * 0.15;
     this.lastHandsAt = now;
     this.frame.timestamp = t;
     this.frame.frameId++;
+    // The detector runs with low thresholds so it does not miss hands; what it cannot even tell apart is noise.
+    const far = all.map((h) => handDistance(h, width, height, this.settings.cameraFov));
+    const near = all.filter((h, i) => far[i] < MAX_DISTANCE && !all.some((o, k) => k !== i && far[i] > far[k] * 1.25 && inside(h, o)));
+    // Not for a hand inside another: looking again could keep the false one and lose the real one.
+    this.strangers = all.length === 2 && far.some((d) => d >= MAX_DISTANCE);
+    const raw = near.filter((h) => h.score >= 0.6);
     const ratio = height / width;
     const detections: Detection[] = raw.map((h) => {
       let x = 0, y = 0, size = 0;
@@ -61,11 +79,13 @@ export class TrackingCore {
       return { x, y, size: size * 2, label: h.label, score: h.score };
     });
     const chosen = this.assigner.assign(detections, t);
+    const l = detections[chosen.left], r = detections[chosen.right];
+    const touching = !!l && !!r && Math.hypot(l.x - r.x, l.y - r.y) < 0.4 * (l.size + r.size);
     for (const side of SIDES) {
       const h = raw[chosen[side]];
       if (!h) continue;
-      this.mapper.map(h, width, height, this.settings.cameraFov, this.settings.reach, this.screen);
-      this.hands[side].push(this.mapper.aim, this.mapper.local, h.score, t, now);
+      this.mapper.map(h, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view);
+      this.hands[side].push(this.mapper.aim, this.mapper.local, this.mapper.shape, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.25 : 0.03);
       const w = this.wrists[side];
       w.x = h.image[0]; w.y = h.image[1]; w.distance = this.mapper.distance; w.t = t;
     }
@@ -73,7 +93,7 @@ export class TrackingCore {
   /** Simulator entry: 21 world points of a hand whose side is known. */
   pushWorldHand(side: Side, world: ArrayLike<number>, now: number) {
     toAimAndLocal(world, this.aim, this.local);
-    this.hands[side].push(this.aim, this.local, 1, now, now);
+    this.hands[side].push(this.aim, this.local, this.local, 'room', 1, now, now);
   }
   pushFace(f: RawFace | null, width: number, height: number, t: number) {
     this.head.pushFace(f, width, height, this.settings.cameraFov, this.screen, t);
@@ -94,7 +114,7 @@ export class TrackingCore {
     // On a slow machine results are sparse; do not mistake the gap between them for a lost hand.
     const grace = Math.max(GRACE_MS, this.handInterval * 2.5);
     for (const s of SIDES) {
-      this.hands[s].update(dt, now, grace, this.screen, this.head.state.eye, this.settings.parallax);
+      this.hands[s].update(dt, now, grace, this.screen, this.head.state.eye, this.viewName === 'ar' ? 0 : this.settings.parallax);
       this.arms[s].update(dt);
     }
   }
@@ -105,6 +125,31 @@ export class TrackingCore {
     this.head.reset();
     this.assigner.reset();
     this.lastHandsAt = -1;
+    this.strangers = false;
     this.handInterval = 33;
   }
+}
+
+/** Nearly all of `a` lies within the box around `b`. With one hand in view the model likes to see a second, smaller
+ *  hand in its thumb. */
+function inside(a: RawHand, b: RawHand): boolean {
+  let x0 = 1, x1 = 0, y0 = 1, y1 = 0, n = 0;
+  for (let i = 0; i < 21; i++) {
+    const x = b.image[i * 3], y = b.image[i * 3 + 1];
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const mx = (x1 - x0) * 0.08, my = (y1 - y0) * 0.08;
+  for (let i = 0; i < 21; i++) {
+    const x = a.image[i * 3], y = a.image[i * 3 + 1];
+    if (x > x0 - mx && x < x1 + mx && y > y0 - my && y < y1 + my) n++;
+  }
+  return n >= 18;
+}
+
+/** Palm in the outer sixth of the picture, or a fingertip outside it. */
+function atBorder(h: RawHand): boolean {
+  const u = (h.image[0] + h.image[9 * 3]) / 2;
+  if (u < 0.17 || u > 0.83) return true;
+  for (const i of [4, 8, 12]) if (h.image[i * 3] < 0.01 || h.image[i * 3] > 0.99 || h.image[i * 3 + 1] < 0.01 || h.image[i * 3 + 1] > 0.99) return true;
+  return false;
 }

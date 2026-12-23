@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>world harness</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:13px "Segoe UI",sans-serif;color:#9fe}
+canvas{display:block;position:fixed;inset:0}
+#ui{position:fixed;left:12px;bottom:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+button,select{background:#04141d;color:#9fe;border:1px solid #1c5566;padding:5px 9px}
+</style></head>
+<body><canvas id="c"></canvas><div id="ui">
+<button data-a="view">room / camera</button><button data-a="feed">test picture</button><button data-a="mode">mode</button><button data-a="hands">hands</button><button data-a="pinch">pinch</button>
+<button data-a="models">models</button><button data-a="pulse">pulse x24</button><button data-a="lose">lose context</button>
+<select id="q"><option>high</option><option>medium</option><option>low</option></select><span id="s"></span></div>
+<script type="module" src="./world.ts"></script></body></html>

@@ -1,5 +1,5 @@
 import { createSettings, screenInfo } from './core/settings';
-import type { FrameContext, Mode, ModeName, ScreenInfo, Tracker } from './core/types';
+import type { FrameContext, Mode, ModeName, ScreenInfo, Settings, Tracker, ViewName } from './core/types';
 import { createTracker, createSimTracker } from './tracking';
 import { createWorld } from './world';
 import { createWorkspace } from './workspace';
@@ -32,6 +32,8 @@ const activeTracker: Tracker = {
   get status() { return tracker.status; },
   get frame() { return tracker.frame; },
   get video() { return tracker.video; },
+  get view() { return tracker.view; },
+  set view(v) { camera.view = v; sim.view = v; },
   start: id => tracker.start(id),
   stop: () => tracker.stop(),
   listCameras: () => camera.listCameras(),
@@ -47,12 +49,17 @@ const wakeAudio = () => audio.start().catch(err => {
   ui.toast('Sound could not start. Check that a speaker or headphones are connected.', 'error');
 });
 
+const viewFor = (): ViewName => (settings.value[mode === 'music' ? 'arMusic' : 'arWorkspace'] ? 'ar' : 'room');
+/** In AR the camera picture is flat, so head parallax would slide holograms off the real hands. */
+let effective: Readonly<Settings> = settings.value;
+
 function setMode(next: ModeName) {
   if (next === mode && modes[mode].root.visible) return;
   modes[mode].exit(); modes[mode].root.visible = false;
   mode = next;
   modes[mode].root.visible = true; modes[mode].enter();
   world.setMode(mode);
+  applySettings();
   if (mode === 'music') void wakeAudio();
 }
 
@@ -80,8 +87,11 @@ const ui = createUI({
 
 function applySettings() {
   info = measure();
-  activeTracker.configure(settings.value, info);
-  world.applySettings(settings.value);
+  const view = viewFor();
+  effective = view === 'ar' ? { ...settings.value, parallax: 0 } : settings.value;
+  activeTracker.view = view;
+  activeTracker.configure(effective, info);
+  world.applySettings(effective);
   world.resize(innerWidth, innerHeight, info);
   audio.setVolume(settings.value.masterVolume);
   if (audio.transport.bpm !== settings.value.bpm) audio.transport.bpm = settings.value.bpm;
@@ -94,7 +104,7 @@ addEventListener('pointerdown', () => { if (mode === 'music') void wakeAudio(); 
 
 const ctx: FrameContext = {
   dt: 0, time: 0, tracking: tracker.frame, settings: settings.value, screen: info,
-  audio: audio.analysis, uiCapture: ui.capture,
+  audio: audio.analysis, uiCapture: ui.capture, view: 'room', video: null,
 };
 let last = performance.now();
 const failures = new Map<string, number>();
@@ -110,7 +120,8 @@ function frame(now: number) {
   ctx.dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   ctx.time += ctx.dt;
   guard('tracker', () => tracker.update(ctx.dt, now));
-  ctx.tracking = tracker.frame; ctx.settings = settings.value; ctx.screen = info;
+  ctx.tracking = tracker.frame; ctx.settings = effective; ctx.screen = info;
+  ctx.view = tracker.view; ctx.video = tracker.video;
   guard('audio', () => audio.update(ctx.dt));
   ctx.audio = audio.analysis;
   guard('ui', () => ui.update(ctx));

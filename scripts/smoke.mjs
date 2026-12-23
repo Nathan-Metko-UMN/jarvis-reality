@@ -1,37 +1,50 @@
-// Runs the real Electron app with simulated hands and takes screenshots: node scripts/smoke.mjs [outDir] [exe]
+// Drives the real Electron app and takes screenshots.
+//   node scripts/smoke.mjs sim|camera [outDir] [exe]     camera needs CLIP=<fake camera .mjpeg/.y4m>
 import { _electron } from 'playwright-core';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { createRequire } from 'node:module';
-const out = process.argv[2] ?? 'tests/out/smoke', exe = process.argv[3]; mkdirSync(out, { recursive: true });
-const app = await _electron.launch({ executablePath: exe ?? createRequire(import.meta.url)('electron'),
-  args: [...(exe ? [] : ['.']), '--mute-audio', '--use-fake-device-for-media-stream', ...(process.env.CLIP ? [`--use-file-for-fake-video-capture=${process.env.CLIP}`] : []), `--user-data-dir=${process.cwd()}/${out}/profile`] });
-const page = await app.firstWindow(); const errors = [];
-page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`); });
-page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-await page.waitForFunction(() => window.__jarvis, null, { timeout: 20000 }).catch(() => errors.push('app never started'));
-const shot = n => page.screenshot({ path: `${out}/${n}.png` });
-const wait = ms => page.waitForTimeout(ms);
-const js = f => page.evaluate(f);
-await wait(2000); await shot('01-start');
-await js(() => { const j = __jarvis; j.settings.set({ seenIntro: true }); });
-await page.getByText('Use mouse instead').click();
-await wait(2500); await shot('02-workspace');
-await js(() => { __jarvis.sim.setHead({ x: 3, y: 1.5, z: 6 }); }); await wait(1200); await shot('03-head-right');
-await js(() => { __jarvis.sim.setHead({ x: -3, y: 0.5, z: 5 });
-  __jarvis.sim.setHand('right', { palm: { x: 1.2, y: -0.4, z: -3 }, pinch: 1 }); }); await wait(1200); await shot('04-head-left-hand');
-await js(() => { const j = __jarvis; j.sim.setHead({ x: 0, y: 0, z: 6 }); j.setMode('music'); }); await wait(1200);
-for (const i of ['stretch', 'harmonics', 'time', 'sculpt', 'beat']) {
-  await js(i => { __jarvis.music.instrument = i; }).catch(() => {});
-  await page.evaluate(i => { const j = __jarvis; j.music.instrument = i;
-    const pose = i === 'time' ? { curl: [1, 1, 1, 1, 1] } : ['stretch', 'sculpt'].includes(i) ? { pinch: 1 } : { curl: [0, 0, 0.1, 0.2, 0] };
-    j.sim.setHand('left', { palm: { x: -1.6, y: 0.1, z: -2.5 }, ...pose }); j.sim.setHand('right', { palm: { x: 1.8, y: 0.5, z: -2.5 }, ...pose });
-    if (i === 'beat') { j.audio.drums.generate(0.6, 0); j.audio.drums.playing = true; j.audio.transport.start(); } }, i);
-  await wait(1500); await shot('1-' + i);
-  await js(() => { __jarvis.sim.setHand('left', null); __jarvis.sim.setHand('right', null); }); await wait(500);
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const [kind = 'sim', out = 'tests/out/smoke', exe] = process.argv.slice(2); mkdirSync(out, { recursive: true });
+const clip = process.env.CLIP, errors = new Set();
+const app = await _electron.launch({ executablePath: exe ?? createRequire(import.meta.url)('electron'), args: [...(exe ? [] : ['.']), '--mute-audio',
+  '--use-fake-device-for-media-stream', ...(clip ? [`--use-file-for-fake-video-capture=${clip}`] : []), `--user-data-dir=${mkdtempSync(join(tmpdir(), 'jarvis-'))}`] });
+const page = await app.firstWindow();
+page.on('console', m => { if (/error|warn/.test(m.type()) && !/XNNPACK/.test(m.text())) errors.add(`${m.type()}: ${m.text().slice(0, 300)}`); });
+page.on('pageerror', e => errors.add('pageerror: ' + e.message));
+await page.waitForFunction(() => window.__jarvis, null, { timeout: 20000 });
+const shot = n => page.screenshot({ path: `${out}/${kind}-${n}.png` }), wait = ms => page.waitForTimeout(ms);
+const hands = (l, r) => page.evaluate(([l, r]) => { __jarvis.sim.setHand('left', l); __jarvis.sim.setHand('right', r); }, [l, r]);
+const instrument = i => page.evaluate(i => { __jarvis.music.instrument = i; }, i);
+const level = () => page.evaluate(() => +__jarvis.audio.analysis.level.toFixed(3));
+const P = (x, y, o = {}) => ({ palm: { x, y, z: -2.5 }, ...o });
+const FLAT = [0, 0, 0, 0, 0], FIST = [1, 1, 1, 1, 1], TWO = [1, 0, 0, 1, 1], THREE = [1, 0, 0, 0, 1];
+await page.evaluate(() => __jarvis.settings.set({ seenIntro: true }));
+if (kind === 'sim') {
+  await wait(1200); await shot('01-start');
+  await page.getByText('Use mouse instead').click(); await wait(1800); await shot('02-workspace');
+  await page.evaluate(() => __jarvis.sim.setHead({ x: 2, y: 1, z: 6 })); await wait(900); await shot('03-head');
+  await page.evaluate(() => __jarvis.sim.setHead({ x: 0, y: 0, z: 6 }));
+  await page.evaluate(() => __jarvis.setMode('music')); await wait(1200); await shot('10-strings-rest');
+  await hands(null, P(1.6, 1.2, { curl: [1, 0, 1, 1, 1] })); await wait(300);
+  for (let y = 1.2; y > -1.6; y -= 0.13) { await hands(null, P(1.6, y, { curl: [1, 0, 1, 1, 1] })); await wait(16); }
+  await shot('11-strings-strum'); console.log('strum level', await level());
+  await hands(P(-0.35, 0.9, { pinch: 1 }), P(0.35, 0.9, { pinch: 1 })); await wait(250);
+  for (let d = 0.35; d < 1.3; d += 0.06) { await hands(P(-d, 0.9, { pinch: 1 }), P(d, 0.9, { pinch: 1 })); await wait(16); }
+  await shot('12-strings-create');
+  for (const [i, l, r] of [['chords', P(-1.2, 0, { curl: TWO }), P(1.2, 0.3, { curl: THREE })], ['stretch', P(-1.1, 0, { pinch: 1 }), P(1.1, 0.3, { pinch: 1 })],
+    ['voice', P(-1.1, 0, { curl: FLAT }), P(1.1, 0.3, { curl: FLAT })], ['time', P(-0.9, 0, { curl: FIST }), P(0.9, 0.1, { curl: FIST })],
+    ['beat', P(-1.1, 0, { curl: FLAT }), P(1.1, 0, { pinch: 1 })], ['harmonics', P(-1, 0, { curl: FLAT }), P(1, 0, { curl: FLAT })], ['sculpt', P(-1, 0, { pinch: 1 }), P(1, 0.2, { curl: FLAT })]]) {
+    await hands(null, null); await instrument(i); await wait(350); await hands(l, r); await wait(1300); await shot('2-' + i); console.log(i, 'level', await level(), await page.evaluate(() => __jarvis.music.readout()));
+  }
+} else {
+  await page.getByText('Start camera').click();
+  await page.waitForFunction(() => __jarvis.camera.status.kind === 'running', null, { timeout: 20000 });
+  await wait(2500); await shot('01-workspace');
+  await page.evaluate(() => __jarvis.setMode('music'));
+  for (const i of ['strings', 'chords', 'stretch', 'voice', 'beat']) { await instrument(i); await wait(2300); await shot('1-' + i); console.log(i, 'level', await level()); }
+  console.log(JSON.stringify(await page.evaluate(() => ({ s: __jarvis.camera.status, d: __jarvis.camera.diagnostics, voice: __jarvis.audio.voice.state }))));
+  await page.evaluate(() => { __jarvis.settings.set({ arWorkspace: true }); __jarvis.setMode('workspace'); }); await wait(1500); await shot('2-workspace-ar');
 }
-if (process.env.CLIP) {
-  await js(() => { __jarvis.setMode('workspace'); void __jarvis.startCamera(); }); await wait(9000); await shot('9-camera');
-  console.log('camera', JSON.stringify(await js(() => { const c = __jarvis.camera, f = c.frame; return { status: c.status, eye: f.head.eye, head: f.head.present, left: [f.hands.left.present, f.hands.left.gesture], right: [f.hands.right.present, f.hands.right.gesture] }; })));
-}
-console.log(JSON.stringify({ errors: [...new Set(errors)].slice(0, 30), info: await js(() => ({ audio: __jarvis.audio.ready, level: __jarvis.audio.analysis.level, calls: __jarvis.world.renderer.info.render })) }, null, 1));
+console.log('errors', JSON.stringify([...errors], null, 1));
 await app.close();

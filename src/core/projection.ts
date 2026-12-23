@@ -27,3 +27,12 @@ export function unprojectNeutral(sx: number, sy: number, z: number, out: Vec3 = 
   out.x = sx * k; out.y = sy * k; out.z = z;
   return out;
 }
+/** Size in world units (on z = 0) of a camera picture that covers the whole screen without distortion. */
+export function coverSize(videoW: number, videoH: number, s: ScreenInfo): { width: number; height: number } {
+  const k = Math.max(s.width / videoW, s.height / videoH);
+  return { width: videoW * k, height: videoH * k };
+}
+/** Raw (un-mirrored) image position 0..1, origin top-left -> screen-plane world units in the mirrored AR picture. */
+export function imageToScreen(u: number, v: number, cover: { width: number; height: number }): { x: number; y: number } {
+  return { x: (0.5 - u) * cover.width, y: (0.5 - v) * cover.height };
+}

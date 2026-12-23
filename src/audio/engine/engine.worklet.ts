@@ -1,6 +1,8 @@
 import { StretchVoice, type StretchControls } from './dsp/stretch';
 import { HarmonicBank, PARTIALS, type HarmonicControls } from './dsp/harmonics';
 import { GrainPlayer, type GrainControls } from './dsp/grain';
+import { ChordBank, type ChordControls } from './dsp/chord';
+import { PluckBank } from './dsp/pluck';
 import { Crusher, FrequencyShifter, Riser, Strip } from './dsp/effects';
 import { Limiter } from './dsp/limiter';
 import { PcmWriter, Ring } from './dsp/record';
@@ -62,6 +64,34 @@ registerProcessor('jr-grain', class extends AudioWorkletProcessor {
     const c = this.c;
     c.gate = p.gate[0]; c.position = p.position[0]; c.speed = p.speed[0]; c.pitch = p.pitch[0]; c.size = p.size[0]; c.spray = p.spray[0]; c.level = p.level[0];
     if (this.g.process(o[0][0], o[0][1], o[0][0].length, c) && ++this.tick % 12 === 0) this.port.postMessage(this.g.playhead);
+    return true;
+  }
+});
+
+export type PluckMessage =
+  | { t: 'pluck'; id: number; freq: number; velocity: number; position: number; tone: number; pan: number; decay: number }
+  | { t: 'bend'; id: number; freq: number } | { t: 'mute'; id: number };
+registerProcessor('jr-pluck', class extends AudioWorkletProcessor {
+  b = new PluckBank(sampleRate);
+  constructor() {
+    super();
+    this.port.onmessage = ({ data: m }: MessageEvent<PluckMessage>) => {
+      if (m.t === 'pluck') this.b.pluck(m.id, m.freq, m.velocity, m.position, m.tone, m.pan, m.decay);
+      else if (m.t === 'bend') this.b.bend(m.id, m.freq); else this.b.mute(m.id);
+    };
+  }
+  process(_i: Float32Array[][], o: Float32Array[][]) { this.b.process(o[0][0], o[0][1], o[0][0].length); return true; }
+});
+
+/** Notes arrive as a message (null = let it ring out), everything continuous as parameters. */
+registerProcessor('jr-chord', class extends AudioWorkletProcessor {
+  static parameterDescriptors = params([['level', 0, 0, 1], ['brightness', 0.5, 0, 1], ['attack', 0, 0, 1], ['motion', 0, 0, 1], ['pan', 0, -1, 1]]);
+  b = new ChordBank(sampleRate); c: ChordControls = { level: 0, brightness: 0.5, attack: 0, motion: 0, pan: 0 };
+  constructor() { super(); this.port.onmessage = (e: MessageEvent<number[] | null>) => this.b.setNotes(e.data); }
+  process(_i: Float32Array[][], o: Float32Array[][], p: P) {
+    const c = this.c;
+    c.level = p.level[0]; c.brightness = p.brightness[0]; c.attack = p.attack[0]; c.motion = p.motion[0]; c.pan = p.pan[0];
+    this.b.process(o[0][0], o[0][1], o[0][0].length, c);
     return true;
   }
 });

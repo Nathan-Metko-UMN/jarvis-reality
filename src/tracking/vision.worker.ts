@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { FaceLandmarker, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Category, FaceLandmarkerResult, HandLandmarkerResult, PoseLandmarkerResult } from '@mediapipe/tasks-vision';
+import testHand from './selftest.jpg?url';
 import { FACE_POINTS, POSE_POINTS, type Delegate, type FromWorker, type RawFace, type RawHand, type RawPose, type ToWorker } from './protocol';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope & { import?: (url: string) => Promise<unknown>; ModuleFactory?: unknown };
@@ -21,6 +22,9 @@ let config: Extract<ToWorker, { type: 'init' }>;
 let delegate: Delegate = 'GPU';
 let busy = false;
 let lastTs = 0;
+
+const blank = new OffscreenCanvas(320, 240);
+blank.getContext('2d')!.fillRect(0, 0, 320, 240);
 
 async function createModels(d: Delegate): Promise<Models> {
   const fileset = {
@@ -44,20 +48,31 @@ async function createModels(d: Delegate): Promise<Models> {
     made.pose = await PoseLandmarker.createFromOptions(fileset, {
       baseOptions: base('pose_landmarker_lite.task'), canvas: glCanvas(d), runningMode: 'VIDEO', numPoses: 1,
     });
-    // The first inference compiles shaders and can take a second: do it before reporting ready, and let a
-    // broken GPU path fail here instead of in front of the user.
-    post({ type: 'progress', message: 'Warming up' });
-    const blank = new OffscreenCanvas(320, 240);
-    blank.getContext('2d')!.fillRect(0, 0, 320, 240);
-    const ts = ++lastTs;
-    made.hands.detectForVideo(blank, ts);
-    made.face.detectForVideo(blank, ts);
-    made.pose.detectForVideo(blank, ts, () => {});
+    // The first inference compiles shaders and can take seconds: do it before reporting ready.
+    post({ type: 'progress', message: 'Preparing the graphics chip (slower the first time)' });
+    await selfTest(made.hands, d);
+    made.hands.detectForVideo(blank, ++lastTs); // forget the test hand
+    made.face.detectForVideo(blank, lastTs);
+    made.pose.detectForVideo(blank, lastTs, () => {});
     return made as Models;
   } catch (e) {
     closeModels(made);
     throw e;
   }
+}
+
+/** Some graphics drivers run the models without any error and return nonsense or nothing. Show the hand model a
+ *  known hand, so that such a machine falls back to the CPU instead of silently never seeing the user. */
+async function selfTest(hands: HandLandmarker, d: Delegate) {
+  let picture: ImageBitmap;
+  try { picture = await createImageBitmap(await (await fetch(testHand)).blob()); } catch { return; }
+  let seen = false;
+  for (let i = 0; i < 3 && !seen; i++) {
+    const tip = hands.detectForVideo(picture, ++lastTs).landmarks[0]?.[8];
+    seen = !!tip && Math.hypot(tip.x - 0.72, tip.y - 0.197) < 0.08;
+  }
+  picture.close();
+  if (!seen && d === 'GPU') throw new Error('The graphics chip gives wrong results');
 }
 
 function glCanvas(d: Delegate): OffscreenCanvas {
@@ -154,25 +169,53 @@ function packPose(r: PoseLandmarkerResult): RawPose | null {
   return { image, world };
 }
 
-function detect(frame: VideoFrame | ImageBitmap, ts: number) {
+/**
+ * The GPU path shrinks pictures to the palm detector's 192 px without any anti-aliasing, and then misses hands that
+ * the CPU path finds. Shrinking with proper filtering first restores most of them. Tracked hands keep a resolution
+ * that is sharp enough for fingertips; while a hand is missing, an occasional smaller picture looks for it.
+ */
+const TRACK_WIDTH = 576, SEARCH_WIDTH = 256;
+let canvas: OffscreenCanvas | null = null, pen: OffscreenCanvasRenderingContext2D | null = null;
+let handCount = 0, sinceSearch = 0;
+function handImage(frame: VideoFrame | ImageBitmap, width: number, height: number): TexImageSource {
+  sinceSearch++;
+  const search = delegate === 'GPU' && handCount < 2 && sinceSearch >= (handCount === 0 ? 2 : 6);
+  if (search) sinceSearch = 0;
+  const w = Math.min(width, search ? SEARCH_WIDTH : TRACK_WIDTH), h = Math.round((w * height) / width);
+  if (w === width) return frame;
+  canvas ??= new OffscreenCanvas(w, h);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; pen = null; }
+  pen ??= canvas.getContext('2d', { alpha: false })!;
+  pen.imageSmoothingEnabled = true;
+  pen.imageSmoothingQuality = 'medium'; // mipmaps
+  pen.drawImage(frame, 0, 0, w, h);
+  return canvas;
+}
+
+function detect(frame: VideoFrame | ImageBitmap, ts: number, forget: boolean) {
   const m = models!;
   const width = 'displayWidth' in frame ? frame.displayWidth : frame.width;
   const height = 'displayHeight' in frame ? frame.displayHeight : frame.height;
   // MediaPipe needs strictly increasing integer-ish timestamps, also after a camera restart.
-  const mpTs = Math.max(lastTs + 1, Math.round(ts));
+  let mpTs = Math.max(lastTs + 1, Math.round(ts));
   if (lastTs > 1) interval += (Math.min(200, mpTs - lastTs) - interval) * 0.1;
   lastTs = mpTs;
   const todo = plan();
 
   let t = performance.now();
-  const hands = packHands(m.hands.detectForVideo(frame, mpTs));
+  const small = handImage(frame, width, height);
+  if (forget) { m.hands.detectForVideo(blank, mpTs); lastTs = ++mpTs; }
+  // The CPU path reads every picture back from the GPU, so there a small one serves all models.
+  const full = delegate === 'CPU' ? small : frame;
+  const hands = packHands(m.hands.detectForVideo(small, mpTs));
+  handCount = hands.length;
   let ms = performance.now() - t;
   cost.hands = ema(cost.hands, ms);
   post({ type: 'hands', ts, hands, width, height, ms }, hands.flatMap((h) => [h.image.buffer, h.world.buffer]));
 
   if (todo.face) {
     t = performance.now();
-    const face = packFace(m.face.detectForVideo(frame, mpTs));
+    const face = packFace(m.face.detectForVideo(full, mpTs));
     ms = performance.now() - t;
     cost.face = ema(cost.face, ms);
     post({ type: 'face', ts, face, width, height, ms });
@@ -180,7 +223,7 @@ function detect(frame: VideoFrame | ImageBitmap, ts: number) {
   if (todo.pose) {
     t = performance.now();
     let pose: RawPose | null = null;
-    m.pose.detectForVideo(frame, mpTs, (r) => { pose = packPose(r); });
+    m.pose.detectForVideo(full, mpTs, (r) => { pose = packPose(r); });
     ms = performance.now() - t;
     cost.pose = ema(cost.pose, ms);
     post({ type: 'pose', ts, pose, width, height, ms });
@@ -198,7 +241,7 @@ scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
   if (busy || !models) { m.frame.close(); post({ type: 'idle', ts: m.ts }); return; }
   busy = true;
   try {
-    detect(m.frame, m.ts);
+    detect(m.frame, m.ts, !!m.forget);
   } catch (e) {
     await fallBack(e);
   } finally {

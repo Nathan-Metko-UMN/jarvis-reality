@@ -1,8 +1,9 @@
 import type { Settings, SettingsStore, ScreenInfo } from './types';
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: '', screenInches: 15, cameraFov: 70, parallax: 1, smoothing: 0.45, reach: 1,
-  bloom: 0.6, quality: 'high', showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
+  bloom: 0.35, quality: 'high', showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
   scale: 'minorPentatonic', pitchSnap: 0.7, armFx: true, seenIntro: false,
+  arMusic: true, arWorkspace: false, cameraDim: 0.45, effects: 0.35, micId: '',
 };
 const KEY = 'jarvis-reality.settings.v1';
 export function createSettings(storage: Pick<Storage, 'getItem' | 'setItem'> | null = globalThis.localStorage ?? null): SettingsStore {
