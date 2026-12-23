@@ -48,9 +48,25 @@ describe('big swipes', () => {
   it('is no swipe of both hands when the other one was just taken down', () => {
     for (const before of [0.1, 0.3, 0.6]) expect(play({ left: lowered(1.5 - before - 0.5), right: x(move(0.18, -0.2, 1.5, 0.3)) }).filter(s => s.what === 'both')).toEqual([]);
   });
+  it('takes hands that were only just raised for both', () => {
+    for (const pause of [0.15, 0.2, 0.3]) { const up = move(-0.4, 0, 0.5, 0.5), seen = (f: Way, till: number): Way => t => (t < 0.6 || t > till ? null : f(t)), at = 1 + pause;
+      expect(play({ left: seen(t => [move(-0.3, 0.06, at, 0.3)(t), up(t)], 9), right: seen(t => [move(0, 0.36, at, 0.3)(t), up(t)], at + 0.07) }).map(s => s.what)).toEqual(['both']); }
+  });
+  it('lets the other hand go on at once when the first one swung out of the picture', () => {
+    for (const gap of [1, 1.2, 1.4]) expect(play({ right: t => (t > 1.25 ? null : [move(-0.1, 0.4, 1, 0.3)(t), 0]), left: x(move(-0.3, 0.1, 1 + gap, 0.3)) }, { seconds: 4 }).map(s => s.hand)).toEqual(['right', 'left']);
+  });
+  /** To a control on the left, there for `stay` seconds, pinching for a moment after `press` seconds, and back again. */
+  const visit = (stay: number, press: number, reach: number, rate: number) => {
+    const s = new Swipes(), hands = { left: hand(), right: hand() }, out: Swipe[] = [], there = 1 + reach, at = (t: number) => move(0.18, -0.2, 1, reach)(t) + move(0, 0.38, there + stay, 0.5)(t);
+    for (let i = 0, last = -1; i < (there + stay + 2) * 60; i++) {
+      const t = i / 60, n = Math.floor(t * rate); if (n !== last) { last = n; hands.right.present = true; Object.assign(hands.right.seen, { at: n / rate * 1000, x: at(n / rate), y: 0 }); }
+      (hands.right.pinch[0] as { down: boolean }).down = t > there + press && t < there + press + 0.15;
+      const r = s.update(hands, 1 / 60, false, { left: false, right: at(t) < -0.12 }); if (r) out.push(r);
+    }
+    return out;
+  };
   it('does not take the way back from a button for a swipe', () => {
-    const s = new Swipes(), hands = { left: hand(), right: hand() }, out: Swipe[] = [], at = (t: number) => move(0.18, -0.2, 1, 0.3)(t) + move(0, 0.38, 2.4, 0.5)(t);
-    for (let i = 0; i < 240; i++) { const t = i / 60; if (i % 2 === 0) { hands.right.present = true; Object.assign(hands.right.seen, { at: t * 1000, x: at(t), y: 0 }); } const r = s.update(hands, 1 / 60, false, { left: false, right: at(t) < -0.12 }); if (r) out.push(r); }
-    expect(out).toEqual([]);
+    for (const rate of [30, 12, 7]) { for (const stay of [1.1, 2, 4]) expect(visit(stay, 99, 0.3, rate)).toEqual([]);
+      for (const reach of [0.3, 0.9]) for (const press of [0.2, 0.4, 0.7]) for (const wait of [0.4, 0.8, 1.2]) expect(visit(press + wait, press, reach, rate)).toEqual([]); }
   });
 });

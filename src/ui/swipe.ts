@@ -24,6 +24,8 @@ const FAR = 0.37, EASY = 0.6;
 const LONGEST = 0.62, LOST = 1.2;
 /** After a swipe the hand comes back: the other direction does not count for this long. */
 const RETURN = 1.5, AGAIN = 0.4;
+/** After pressing a control the hand may go anywhere. */
+const ANY = 2;
 /** Slow enough to be at rest, m/s. */
 const REST = 0.4;
 /** seconds after which a hand that was on its way to a control has got there */
@@ -94,7 +96,7 @@ class Track {
   }
   /** m/s over the last tenth of a second */
   get speed() {
-    const a = this.samples, end = a[a.length - 1]; if (a.length < 2) return 0;
+    const a = this.samples, end = a[a.length - 1]; if (a.length < 2 || this.unseen > this.gone) return 0; // away is as good as at rest
     let i = a.length - 2; while (i > 0 && a[i].t > end.t - 0.1) i--;
     return Math.hypot(end.x - a[i].x, end.y - a[i].y) / Math.max(1e-3, end.t - a[i].t);
   }
@@ -107,17 +109,24 @@ class Track {
 
 export class Swipes {
   private readonly tracks: Record<Side, Track> = { left: new Track(), right: new Track() };
-  private t = 0; private fired = -9; private firedDir = 0; private ready = true;
+  private t = 0; private fired = -9; private firedDir = 0;
+  /** The hand that is at a control, or came from one: its way back is no swipe either. */
+  private reach: Side | null = null; private ready = true;
   /** One hand has swiped. The other may be about to turn up having done the same, and this one may have been on its way to a button. */
   private pending: { swipe: Swipe; until: number; drop: number } | null = null;
 
   /** Forget what the hands did, e.g. while a dialog is open. */
-  reset() { this.tracks.left.clear(); this.tracks.right.clear(); this.ready = true; this.pending = null; }
+  reset() { this.reach = null; this.tracks.left.clear(); this.tracks.right.clear(); this.ready = true; this.pending = null; }
 
   /** Once per frame. Returns a swipe on the frame on which it is complete. `up`: upward swipes count too. `over`: hands that point at a control. */
   update(hands: Record<Side, HandState>, dt: number, up: boolean, over: Readonly<Record<Side, boolean>> = { left: false, right: false }): Swipe | null {
     this.t += dt;
-    const { left, right } = this.tracks, a = left.push(hands.left, dt, this.t), b = right.push(hands.right, dt, this.t), since = this.t - this.fired;
+    const { left, right } = this.tracks, a = left.push(hands.left, dt, this.t), b = right.push(hands.right, dt, this.t);
+    for (const s of ['left', 'right'] as const) if (over[s] && !this.tracks[s].free) this.arrived(s, ANY);
+    // The way back begins when the hand leaves the control, however long it stayed.
+    if (this.reach && (over[this.reach] || this.tracks[this.reach].free < 0.35)) this.fired = this.t;
+    const since = this.t - this.fired;
+    if (since > RETURN) this.reach = null;
     if (!this.ready) {
       if (since > AGAIN && left.speed < REST && right.speed < REST) { this.ready = true; left.clear(); right.clear(); }
       return null;
@@ -125,10 +134,10 @@ export class Swipes {
     const { pending } = this;
     if (a || b) {
       // Fingers that hold something, or just did, are at work.
-      if (Math.min(left.free, right.free) < 0.35) { this.pending = null; return null; }
+      if (Math.min(left.free, right.free) < 0.35) { if (pending) this.arrived(pending.swipe.hand, pending.swipe.dir); return null; }
       const way = (q: Track, fresh: boolean, axis: 'x' | 'y') => { const s = q.stroke(axis, axis === 'y' ? RAISE : FAST); return s.d || !fresh ? s : q.returned(axis); };
       const l = way(left, a, 'x'), r = way(right, b, 'x'), level = (q: Stroke) => q.open && q.across < 0.5 * Math.abs(q.d);
-      const back = (d: number) => since < RETURN && Math.sign(d) === -this.firedDir;
+      const back = (d: number) => since < RETURN && (this.firedDir === ANY || Math.sign(d) === -this.firedDir);
       const hand: Side = Math.abs(l.d) > Math.abs(r.d) ? 'left' : 'right', [one, other] = hand === 'left' ? [l, r] : [r, l], rest = this.tracks[hand === 'left' ? 'right' : 'left'];
       const dir = Math.sign(one.d) as -1 | 1, made: Swipe = { what: 'side', dir, hand, travel: Math.abs(one.d), seconds: one.seconds };
       if (pending) {
@@ -154,14 +163,15 @@ export class Swipes {
     }
     if (this.pending && over[this.pending.swipe.hand]) {
       // It came to rest on a button: that was no swipe. A swipe that ends there goes away again soon.
-      if (this.t > this.pending.drop) { this.fired = this.t; this.firedDir = this.pending.swipe.dir; this.pending = null; left.clear(); right.clear(); }
+      if (this.t > this.pending.drop) { this.arrived(this.pending.swipe.hand, this.pending.swipe.dir); left.clear(); right.clear(); }
     } else if (this.pending && this.t > this.pending.until) {
       const { swipe } = this.pending, one = this.tracks[swipe.hand], rest = this.tracks[swipe.hand === 'left' ? 'right' : 'left'];
       // It vanished as the first one set off and has not come back: gone the same way, out of the picture.
       const lost = one.last - rest.last;
-      return this.fire(lost > swipe.seconds * 0.6 + 0.1 && lost < 1 && Math.abs(rest.stroke('y', 0.25).d) < 0.07 ? { ...swipe, what: 'both' } : swipe);
+      return this.fire(lost > swipe.seconds * 0.6 + 0.1 && lost < 1 && rest.stroke('y', 0.25).d > -0.07 ? { ...swipe, what: 'both' } : swipe);
     }
     return null;
   }
-  private fire(s: Swipe): Swipe { this.fired = this.t; this.firedDir = s.dir; this.ready = false; this.pending = null; return s; }
+  private arrived(hand: Side, dir: number) { this.fired = this.t; this.firedDir = dir; this.reach = hand; this.pending = null; }
+  private fire(s: Swipe): Swipe { this.reach = null; this.fired = this.t; this.firedDir = s.dir; this.ready = false; this.pending = null; return s; }
 }
