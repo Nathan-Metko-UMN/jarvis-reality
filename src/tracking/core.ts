@@ -57,7 +57,7 @@ export class TrackingCore {
     this.settings = s;
     this.screen = screen;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
-    this.head.configure(s.smoothing, s.headFlip);
+    this.head.configure(s.smoothing, s.headFlip, s.scaleLocked, s.cameraFov);
   }
 
   get view() { return this.viewName; }
@@ -97,6 +97,8 @@ export class TrackingCore {
       if (!h) continue;
       this.mapper.map(h, side, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view);
       this.hands[side].push(this.mapper, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.12 : 0.03);
+      const d = detections[chosen[side]], z = this.mapper.distance, wide = 2 * Math.tan((this.settings.cameraFov * Math.PI) / 360) * z, { seen } = this.hands[side].state;
+      seen.at = t; seen.x = (0.5 - d.x) * wide; seen.y = (0.5 * ratio - d.y) * wide; seen.distance = z;
       const w = this.wrists[side];
       w.x = h.image[0]; w.y = h.image[1]; w.distance = this.mapper.distance; w.t = t;
     }
@@ -105,6 +107,9 @@ export class TrackingCore {
   pushWorldHand(side: Side, world: ArrayLike<number>, now: number) {
     toAimAndLocal(world, this.aim, this.local);
     this.hands[side].push(this.simulated, 'room', 1, now, now);
+    // The whole screen is half a metre wide for it.
+    const { seen } = this.hands[side].state, k = 0.5 / this.screen.width;
+    seen.at = now; seen.x = this.aim[0] * k; seen.y = this.aim[1] * k;
   }
   pushFace(f: RawFace | null, width: number, height: number, t: number) {
     if (f && this.settings.cameraMirrored) f = unmirrorFace(f);

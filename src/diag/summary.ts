@@ -65,7 +65,7 @@ export function summarise(header: LogHeader, body: LogBody, follow: Follow | nul
     if (rows.length < 3 || !faces.length) return;
     const parallax = Number(rows.at(-1)![col('parallax')]), shown = num(rows, 'headShown'), hidden = shown.filter(v => v < 0.5).length / shown.length, s = group('settings');
     out.push(`Head effect in the room: ${r(at(faces, .5))} face results/s, ${r(at(faces, .1))} in the slowest tenth, ${r(at(num(rows, 'faceLatency').filter(v => v > 0), .5))} ms old; `
-      + `strength ${parallax}${s.headFlip ? ', reversed by the user' : ''}${s.cameraMirrored ? ', camera set as mirrored' : ''}; faded out ${r(100 * hidden)} % of the time because of the delay; `
+      + `strength ${parallax}${s.scaleLocked ? ', real scale locked' : ''}${s.headFlip ? ', reversed by the user' : ''}${s.cameraMirrored ? ', camera set as mirrored' : ''}; faded out ${r(100 * hidden)} % of the time because of the delay; `
       + (parallax === 0 ? 'switched off' : !follow ? 'the head hardly moved, so its delay is not known' : follow.sure < 0.5 ? 'the picture did not follow the head'
         : `the picture followed ${follow.lagMs} ms late and went ${follow.same ? (s.headFlip ? 'against the head, as set' : 'with the head') : 'the WRONG way'} (${follow.seconds} s of movement, ${r(100 * follow.sure)} % alike)`));
   }

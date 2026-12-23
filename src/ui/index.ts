@@ -15,6 +15,7 @@ import { createIntro } from './intro';
 import { mapKey } from './keys';
 import { Meter } from './meter';
 import { createLoopBox } from './loopbox';
+import { createPages } from './pages';
 import { createPreview } from './preview';
 import { createCalibration, createSettingsPanel } from './settingsPanel';
 import { arKey, type Shell, type ToastKind, type UIDeps } from './shell';
@@ -107,6 +108,7 @@ export function createUI(deps: UIDeps): UI {
   const dock = createDock(sh, music), loops = createLoopBox(sh, audio.looper), hint = createHint(music, audio);
   const sound = createSoundPanel(sh, () => loops.clearAll());
   const pill = createTransportBar(sh, () => sound.startGroove(), () => sh.togglePanel(sound.el, pill.sound));
+  const pages = createPages(sh, () => topbar.toggleAr());
   const calib = createCalibration(sh, () => { calibOpen = false; layout(); });
   const calib3 = createCalibration3d(sh, () => { calib3Open = false; layout(); }), offer = createOffer3d(sh);
   const check = createCheck(sh, meter, () => { checkOpen = false; layout(); });
@@ -123,7 +125,7 @@ export function createUI(deps: UIDeps): UI {
   for (const el of [dock.el, loops.el, hint.el, pill.el]) el.classList.add('for-music');
   for (const el of [models.empty, models.list, models.tools]) el.classList.add('for-workspace');
   const hud = h('div', { class: 'hud' }, preview.el, topbar.el, dock.el, loops.el, models.list, models.tools, base, prefs.el);
-  app.prepend(hud, start.el, intro.el, help.el, calib.el, calib3.el, check.el, perf, drop, picker);
+  app.prepend(hud, start.el, intro.el, help.el, calib.el, calib3.el, check.el, pages.el, perf, drop, picker);
   drop.hidden = perf.hidden = sound.el.hidden = prefs.el.hidden = true;
 
   const scope = () => checkOpen ? check.el : calib3Open ? calib3.el : calibOpen ? calib.el : helpOpen ? help.el : view === 'start' ? start.el : view === 'intro' ? intro.el : hud;
@@ -171,6 +173,7 @@ export function createUI(deps: UIDeps): UI {
     const typing = !!t?.closest?.('input:not([type=file]),textarea,select,[contenteditable=true]');
     if (checkOpen && !typing && e.code === 'Space') { e.preventDefault(); if (!e.repeat) check.confirm(); return; }
     if (calib3Open && !typing && calib3.key(e)) { e.preventDefault(); return; }
+    if (calibOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); calib.nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
     const a = mapKey(e, { mode: deps.getMode(), typing, modal: modal() });
     if (!a) return;
     if (a.do !== 'close') e.preventDefault();
@@ -251,6 +254,7 @@ export function createUI(deps: UIDeps): UI {
         if (!preview.el.hidden) preview.update(ctx);
         fader.update(ctx);
       }
+      pages.update(ctx, st, !open && !modal(), layer.capture);
       layer.update(ctx, st);
       // A dialog covers the scene completely: nothing behind it may react.
       const all = modal();

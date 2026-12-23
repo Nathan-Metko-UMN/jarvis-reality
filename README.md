@@ -15,8 +15,13 @@ Download the latest `Jarvis-Reality-…-portable.exe` from [Releases](../../rele
 The app is not code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
 It needs Windows 10 or 11 (64-bit) and a webcam. No webcam? Choose **Use mouse instead**.
 
-Tips: sit about 60 cm from the screen with your face and hands in view and light in front of you. Set your screen size in
-Settings. If the room does not look like a real window when you move your head, press **C** for the 30-second 3D calibration.
+Tips: sit about 60 cm from the screen with your face and hands in view and light in front of you. Press **C** for the 3D
+calibration, about a minute: it measures your screen with a bank card, asks you to move left, right, closer and back, takes your
+real distance from the screen, and can then lock the real scale, so that the screen looks like a window into a real room.
+
+Swing an open hand quickly to one side to change pages: Workspace to Music, then from instrument to instrument. Both hands jump
+between Music and Workspace, and one hand up switches the camera picture in Workspace. Settings → **Big swipes** turns this off.
+
 **R** centres the view, **P** shows the speed and **H** shows all gestures.
 Recordings are saved in your Music folder under *Jarvis Reality*.
 

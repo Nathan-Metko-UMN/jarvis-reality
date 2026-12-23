@@ -12,6 +12,7 @@ import { createMusicMode } from '../../src/music';
 import { TrackingCore } from '../../src/tracking/core';
 import { AirLayer } from '../../src/ui/airdom';
 import { createLoopBox } from '../../src/ui/loopbox';
+import { Swipes } from '../../src/ui/swipe';
 import { createWorkspace } from '../../src/workspace';
 import { El, installDom } from './fakedom';
 import type { Shape, V3 } from './hand';
@@ -57,7 +58,7 @@ export class App {
   readonly music: MusicMode | null = null; readonly audio = createFakeAudio(); readonly item: Item | null = null;
   readonly targets: { name: string; kind: string; edge: string; el: El; x: number; y: number; w: number; h: number }[] = [];
   readonly loops = Array.from({ length: 6 }, () => ({ state: 'empty' as LoopState, volume: 0.8, bars: 2, progress: 0, peaks: new Float32Array(64), canUndo: false }));
-  private readonly air: AirLayer; private readonly loopBox: ReturnType<typeof createLoopBox> | null = null; private readonly off: (() => void)[] = [];
+  private readonly swipes = new Swipes(); private readonly air: AirLayer; private readonly loopBox: ReturnType<typeof createLoopBox> | null = null; private readonly off: (() => void)[] = [];
   private readonly queue: { at: number; run: () => void }[] = []; private nextLook: number; private looks = 0; private readonly start: number;
   private readonly head = { x: 0, y: 0, d: 0 }; private readonly joints = { left: new Float64Array(63), right: new Float64Array(63) };
   private readonly ctx: FrameContext; private readonly cond: Condition; private calls = 0;
@@ -152,6 +153,8 @@ export class App {
     this.audio.tick(c.dt);
     this.air.update(c, { kind: 'running', fps: cond.rate, latencyMs: cond.delay[0] });
     this.loopBox?.update(this.audio.analysis, false);
+    const sw = this.swipes.update(core.frame.hands, c.dt, this.mode === 'workspace', this.air.capture);
+    if (sw) this.note('swipe', { kind: sw.what, dir: sw.dir, side: sw.hand, cm: Math.round(sw.travel * 100), ms: Math.round(sw.seconds * 1000) });
     if (this.music) { this.music.update(c); this.hear(); } else shop!.update(c);
     for (const w of this.watch) w(dt);
     return dt;

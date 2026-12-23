@@ -99,6 +99,10 @@ export const PICTURES = {
   loopDrag: diagram(loops(arrow('M96 55H40', true), 'on'), 'Pinch and drag sideways for volume'),
   loopDub: diagram(loops(mark('M120 49v12M114 55h12'), 'on', 'middlePinch'), 'Pinch with the middle finger to overdub'),
   drop: diagram(two('fist', 'fist', { gap: 42, y: 44, scale: 0.56 }) + arrow('M18 84V22') + arrow('M182 22V84') + '<path class="wave thinw" d="M88 92 96 74 104 92 112 74"/>', 'Raise both arms, then drop them'),
+  swipeSide: diagram(hand('open', { x: 44, y: 60, scale: 0.62, turn: -12, dim: true }) + hand('open', { x: 158, y: 60, scale: 0.72, turn: 10 }) + arrow('M70 34C92 24 108 24 128 34'), 'Swing an open hand to one side'),
+  swipeMusic: diagram(['M8 34h40v44H8z', 'M152 34h40v44h-40z'].map(d => `<path class="obj" d="${d}"/>`).join('') + hand('open', { x: 100, y: 58, scale: 0.72 }) + arrow('M70 20H36') + arrow('M130 20H164'), 'Left for the next instrument, right for the one before'),
+  swipeBoth: diagram(hand('open', { x: 40, y: 64, scale: 0.6, side: L, turn: 8 }) + hand('open', { x: 128, y: 64, scale: 0.6, turn: 8 }) + arrow('M28 16H84') + arrow('M116 16H172'), 'Swing both open hands the same way'),
+  swipeUp: diagram(hand('open', { x: 100, y: 68, scale: 0.72 }) + arrow('M150 92V22'), 'Swing one open hand up'),
   switchInst: diagram(hand('rock', { x: 52, y: 60, scale: 0.74, glow: ['i', 'p'] }) + hand('phone', { x: 144, y: 60, scale: 0.74, glow: ['t', 'p'] }), 'Rock sign and phone sign'),
 } as const;
 export type PictureName = keyof typeof PICTURES;

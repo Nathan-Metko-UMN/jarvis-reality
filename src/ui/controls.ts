@@ -32,6 +32,7 @@ export function slider(o: SliderOptions): Slider {
     setText(val, o.format(value)); setAttr(bar, 'aria-valuenow', String(value)); setAttr(bar, 'aria-valuetext', o.format(value));
   };
   const put = (v: number) => {
+    if (el.classList.contains('locked')) return;
     const q = clamp(+(o.min + Math.round((v - o.min) / o.step) * o.step).toFixed(4), o.min, o.max);
     if (q !== value) { value = q; show(); o.onInput(q); }
   };

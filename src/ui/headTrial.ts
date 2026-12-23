@@ -2,7 +2,7 @@
 import { clamp } from '../core/math';
 
 /** Eyes in world units (10 cm), before Settings.headFlip. */
-export interface HeadSample { present: boolean; x: number; y: number }
+export interface HeadSample { present: boolean; x: number; y: number; /** distance from the screen */ z: number }
 
 /** Seconds of sitting still that make a good straight-on position. */
 export const STILL_FOR = 1.4;
@@ -10,11 +10,11 @@ export const STILL_FOR = 1.4;
 const DRIFT = 0.28;
 
 export class Stillness {
-  private t = 0; private x = NaN; private y = 0;
+  private t = 0; private x = NaN; private y = 0; private z = 0;
   /** 0..1, 1 = still for long enough */
   update(dt: number, s: HeadSample): number {
     if (!s.present) { this.t = 0; this.x = NaN; return 0; }
-    if (this.x !== this.x || Math.hypot(s.x - this.x, s.y - this.y) > DRIFT) { this.x = s.x; this.y = s.y; this.t = 0; }
+    if (this.x !== this.x || Math.hypot(s.x - this.x, s.y - this.y) > DRIFT || Math.abs(s.z - this.z) > 2 * DRIFT) { this.x = s.x; this.y = s.y; this.z = s.z; this.t = 0; }
     return clamp((this.t += dt) / STILL_FOR);
   }
 }
@@ -40,6 +40,34 @@ export class HeadMove {
     if (seen || this.t > MOVE_LIMIT) this.result = { asked: this.asked, seen: !seen ? '' : x > 0 ? 'right' : 'left', distance: Math.abs(x), seconds: this.t };
     return this.result;
   }
+}
+
+export type Depth = 'near' | 'far';
+/** Units to come closer, and to go back again from there: 7 cm, little enough for a chair with a back. */
+export const DEPTH_LEAN = 0.7;
+/** One "lean closer" or "lean back". Distance is less steady than left and right, so it takes a little longer to believe. */
+export class DepthMove {
+  progress = 0; result: { asked: Depth; seen: boolean; distance: number; seconds: number } | null = null;
+  private t = 0; private beyond = 0; private turn: number;
+  /** `from`: where the head is now, in units from the screen */
+  constructor(readonly asked: Depth, from: number) { this.turn = from; }
+  update(dt: number, s: HeadSample) {
+    if (this.result || !s.present) return this.result;
+    this.t += dt;
+    const way = this.asked === 'near' ? -1 : 1;
+    if ((s.z - this.turn) * way < 0) this.turn = s.z; // still on its way in the other direction
+    const gone = (s.z - this.turn) * way;
+    this.progress = clamp(gone / DEPTH_LEAN); this.beyond = gone > DEPTH_LEAN ? this.beyond + dt : 0;
+    const seen = this.beyond > 0.15;
+    if (seen || this.t > MOVE_LIMIT) this.result = { asked: this.asked, seen, distance: gone, seconds: this.t };
+    return this.result;
+  }
+}
+
+/** The view angle with which a distance measured as `shown` becomes `real`: distances are in proportion to the focal length. */
+export const FOV_MIN = 40, FOV_MAX = 120;
+export function fovFor(fovDeg: number, shown: number, real: number): number {
+  return clamp((Math.atan(Math.tan((fovDeg * Math.PI) / 360) * (shown / real)) * 360) / Math.PI, FOV_MIN, FOV_MAX);
 }
 
 /** What the moves so far say. 'again': one more move is needed to be sure of it. */

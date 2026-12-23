@@ -112,6 +112,8 @@ export class HeadChannel {
   /** seconds between two results, and mean age of what is known about the head while it is drawn */
   private every = 0; private age = 0; private fresh = false; private late = false;
   private flip = 1;
+  /** Real scale: the drawn eye is as far from the screen as the measured one, not 60 cm with the changes added. */
+  private locked = false; private focal = 0;
   private blinkClosed = false; private blinkEdge = false; private seen = false;
 
   /** Until the user recentres, take the first steady second in front of the camera as straight-on. Otherwise everyone
@@ -121,7 +123,12 @@ export class HeadChannel {
   constructor(private readonly direct: boolean) {}
   /** Another camera means another viewpoint: forget the neutral pose. */
   forgetOrigin() { this.origin = null; this.settled = 0; }
-  configure(smoothing: number, flip = false) {
+  configure(smoothing: number, flip = false, locked = false, fovDeg = 70) {
+    const focal = 1 / Math.tan((fovDeg * Math.PI) / 360), k = this.focal ? focal / this.focal : 1;
+    this.focal = focal;
+    // Another view angle scales every distance, those already measured as well.
+    if (!this.direct && Math.abs(k - 1) > 1e-6) { if (this.origin) this.origin.z *= k; this.raw[2] *= k; this.reading.absolute.z *= k; this.z.x[0] *= k; this.z.v[0] *= k; this.gate.reset(); this.rejoin = 0; }
+    if (locked !== this.locked) { this.locked = locked; if (!this.direct) this.rejoin = 0; }
     this.xy.calm = lerp(0.18, 0.42, smoothing); this.z.calm = lerp(0.35, 0.7, smoothing);
     const f = flip ? -1 : 1;
     if (f !== this.flip) { this.flip = f; if (!this.direct) this.rejoin = 0; }
@@ -157,9 +164,11 @@ export class HeadChannel {
     this.settled = still ? this.settled + Math.min(dt, 0.1) : 0;
     // Stay at neutral while deciding, then continue from there without a jump.
     this.deciding = this.settled < 0.8;
-    if (!this.deciding) this.origin = { x: x[0], y: x[1], z: this.z.x[0] };
+    if (!this.deciding) { this.origin = { x: x[0], y: x[1], z: this.z.x[0] }; if (this.locked) this.rejoin = 0; }
   }
 
+  /** Where the eye is drawn when the head is straight on, or nobody is there. */
+  private get home() { return this.locked && !this.direct && this.origin ? this.origin.z : NEUTRAL_EYE.z; }
   /** Distance of the eyes from the camera in units of 10 cm, 0 when unknown. */
   get measuredDistance() { return this.seen ? this.pose.eye.z : 0; }
 
@@ -227,7 +236,7 @@ export class HeadChannel {
       // After a loss or a recentre, blend back in over about half a second instead of jumping.
       this.rejoin = Math.min(1, this.rejoin + dt * 1.8);
       const j = this.direct || this.rejoin >= 1 ? 1 : damp(4 + 30 * this.rejoin ** 2, dt);
-      s.eye.x += (NEUTRAL_EYE.x + p[0] * side - s.eye.x) * j; s.eye.y += (NEUTRAL_EYE.y + p[1] * side - s.eye.y) * j; s.eye.z += (NEUTRAL_EYE.z + p[2] * show - s.eye.z) * j;
+      s.eye.x += (NEUTRAL_EYE.x + p[0] * side - s.eye.x) * j; s.eye.y += (NEUTRAL_EYE.y + p[1] * side - s.eye.y) * j; s.eye.z += (this.home + p[2] * show - s.eye.z) * j;
       s.yaw += (o[0] - s.yaw) * j; s.pitch += (o[1] - s.pitch) * j; s.roll += (o[2] - s.roll) * j;
       s.mouthOpen += (this.expr[0] - s.mouthOpen) * k;
       s.smile += (this.expr[1] - s.smile) * k;
@@ -235,7 +244,7 @@ export class HeadChannel {
       return;
     }
     const e = damp(1.8, dt);
-    s.eye.x += (NEUTRAL_EYE.x - s.eye.x) * e; s.eye.y += (NEUTRAL_EYE.y - s.eye.y) * e; s.eye.z += (NEUTRAL_EYE.z - s.eye.z) * e;
+    s.eye.x += (NEUTRAL_EYE.x - s.eye.x) * e; s.eye.y += (NEUTRAL_EYE.y - s.eye.y) * e; s.eye.z += (this.home - s.eye.z) * e;
     s.yaw -= s.yaw * e; s.pitch -= s.pitch * e; s.roll -= s.roll * e;
     s.mouthOpen -= s.mouthOpen * e; s.smile -= s.smile * e; s.browRaise -= s.browRaise * e;
   }

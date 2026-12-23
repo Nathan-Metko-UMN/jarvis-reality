@@ -47,6 +47,9 @@ export interface HandState {
   points: Vec3[];
   /** Palm centre, world space. */
   palm: Vec3;
+  /** The palm as the last camera picture showed it, neither smoothed nor held still while the hand is lost: when it was taken
+   *  (ms, -1 = never), metres to the user's right of and above the middle of the picture, metres from the camera. */
+  seen: { at: number; x: number; y: number; distance: number };
   /** Palm velocity in units/s. */
   velocity: Vec3;
   /** Midpoint of thumb tip & index tip: the grab point, world space. Stable while pinching. */
@@ -177,6 +180,11 @@ export interface Settings {
   effects: number;
   /** Audio input for the voice instrument; '' = system default. */
   micId: string;
+  /** Big open-handed swipes change the page. */
+  swipes: boolean;
+  /** Real scale: the depth effect uses the measured distance of the eyes and is exactly as strong as through a window.
+   *  Set by the 3D calibration, which also fits screenInches and cameraFov. */
+  scaleLocked: boolean;
   seenIntro: boolean;
 }
 

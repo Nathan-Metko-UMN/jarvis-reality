@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '../src/core/settings';
 const pinch = (): PinchState => ({ strength: 0, down: false, pressed: false, released: false, heldFor: 9 });
 export function makeHand(side: Side): HandState {
   return {
-    side, present: false, appeared: false, vanished: false, confidence: 1,
+    side, present: false, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: 0.5 }, confidence: 1,
     points: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })), palm: { x: 0, y: 0, z: -3.5 }, velocity: { x: 0, y: 0, z: 0 }, pinchPoint: { x: 0, y: 0, z: -3.5 },
     cursor: { x: 0.5, y: 0.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0, curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0],
     spread: 0.5, openness: 0.7, pinch: [pinch(), pinch(), pinch(), pinch()], gesture: 'none', gestureHeld: 0,

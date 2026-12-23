@@ -1,7 +1,7 @@
 {
   "name": "jarvis-reality",
   "productName": "Jarvis Reality",
-  "version": "0.1.0-preview.3",
+  "version": "0.1.0-preview.4",
   "description": "Hand- and face-tracked hologram workspace with a gesture music mode",
   "author": "Nathan-Metko-UMN",
   "private": true,

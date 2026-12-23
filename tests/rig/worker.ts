@@ -7,9 +7,10 @@ import { compare, compass, table as print, type Result } from './report';
 import { openWorkspace } from './app';
 import { follow, runJob, type Job, type Scenario } from './score';
 import { CONDITIONS } from './sensor';
+import { SWIPES } from './swipes';
 import { WORKSPACE } from './workspace';
 
-const ALL: Scenario[] = [...WORKSPACE, ...BUTTONS, ...MUSIC];
+const ALL: Scenario[] = [...WORKSPACE, ...SWIPES, ...BUTTONS, ...MUSIC];
 export const catalogue = () => ALL;
 export const run = (job: Job) => runJob(ALL.find((s) => s.id === job.id)!, job);
 export const table = (r: Result, by: boolean) => print(r, ALL, by);

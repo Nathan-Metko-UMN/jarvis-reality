@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { HeadMove, judge, MOVE_LIMIT, STILL_FOR, Stillness, type Move, type Way } from '../src/ui/headTrial';
+import { follow } from './rig/head';
+import { FOV } from './rig/sensor';
+import { effectiveEye } from '../src/core/projection';
+import { DEPTH_LEAN, DepthMove, fovFor, HeadMove, judge, MOVE_LIMIT, STILL_FOR, Stillness, type Move, type Way } from '../src/ui/headTrial';
 
 const DT = 1 / 60;
 type Path = (t: number) => number;
@@ -9,7 +12,7 @@ function ask(way: Way, moves: Move[], person: { x: number; goal: number }, o: { 
   // 0.4 s to understand, 0.7 s to move
   const x: Path = t => { const u = Math.min(1, Math.max(0, (t - 0.4) / 0.7)); return from + (to - from) * (1 - Math.cos(Math.PI * u)) / 2; };
   let r: Move | null = null, t = 0;
-  for (; !r; t += DT) { const s = Math.floor((t - late) * rate) / rate; r = m.update(DT, { present: true, x: sign * (x(s) + 0.03 * Math.sin(s * 40)), y: 0 }); }
+  for (; !r; t += DT) { const s = Math.floor((t - late) * rate) / rate; r = m.update(DT, { present: true, x: sign * (x(s) + 0.03 * Math.sin(s * 40)), y: 0, z: 6 }); }
   person.x = to; moves.push(r);
   return r;
 }
@@ -17,10 +20,10 @@ function ask(way: Way, moves: Move[], person: { x: number; goal: number }, o: { 
 describe('3D calibration', () => {
   it('waits until the head rests', () => {
     const s = new Stillness(); let t = 0;
-    for (; t < 2; t += DT) expect(s.update(DT, { present: true, x: t * 0.8, y: 0 })).toBeLessThan(1);
-    for (t = 0; t < STILL_FOR + 0.1; t += DT) s.update(DT, { present: true, x: 1.6 + 0.05 * Math.sin(t * 3), y: 0.04 });
-    expect(s.update(DT, { present: true, x: 1.6, y: 0 })).toBe(1);
-    expect(s.update(DT, { present: false, x: 1.6, y: 0 })).toBe(0);
+    for (; t < 2; t += DT) expect(s.update(DT, { present: true, x: t * 0.8, y: 0, z: 6 })).toBeLessThan(1);
+    for (t = 0; t < STILL_FOR + 0.1; t += DT) s.update(DT, { present: true, x: 1.6 + 0.05 * Math.sin(t * 3), y: 0.04, z: 6 });
+    expect(s.update(DT, { present: true, x: 1.6, y: 0, z: 6 })).toBe(1);
+    expect(s.update(DT, { present: false, x: 1.6, y: 0, z: 6 })).toBe(0);
   });
   for (const [name, o] of Object.entries({ 'a normal camera': {}, 'a slow computer': { late: 0.5, rate: 4 } })) {
     it(`tells left from right with ${name}`, () => {
@@ -42,5 +45,40 @@ describe('3D calibration', () => {
     // Mixed up left and right twice, then noticed.
     const mixed: Move[] = [], you = { x: 0.3, goal: 0 }, other = (w: Way) => (w === 'left' ? 0.9 : -0.9); ask('left', mixed, you, { how: other }); ask('right', mixed, you, { how: other }); expect(judge(mixed)).toBe('again');
     ask('left', mixed, you, {}); expect(judge(mixed)).toBe('unclear');
+  });
+  it('sees the head come closer and go back, from wherever it is', () => {
+    const lean = (asked: 'near' | 'far', z: (t: number) => number) => { const m = new DepthMove(asked, z(0)); let t = 0; while (!m.result) { t += DT; const s = Math.floor(t * 12) / 12; m.update(DT, { present: true, x: 0, y: 0, z: z(s) + 0.06 * Math.sin(s * 50) }); } return m.result; };
+    const go = (from: number, to: number) => (t: number) => from + (to - from) * Math.min(1, Math.max(0, (t - 0.5) / 1.2));
+    expect(lean('near', go(6.4, 5.4)).seen).toBe(true); expect(lean('far', go(5.4, 6.4)).seen).toBe(true);
+    // Asked to go back while still coming closer.
+    expect(lean('far', t => (t < 0.5 ? 5.6 - t : 5.1 + Math.min(1.1, t - 0.5))).seen).toBe(true);
+    expect(lean('near', () => 6).seen).toBe(false); expect(lean('near', go(6, 7.5)).seen).toBe(false); expect(lean('near', go(6, 6 - DEPTH_LEAN / 2)).seen).toBe(false);
+  });
+});
+
+describe('real scale', () => {
+  const end = (r: ReturnType<typeof follow>, i: 0 | 1 | 2) => { const a = r.out.slice(-60); return a.reduce((s, o) => s + o.eye[i], 0) / a.length; };
+  // The rig's person sits 60 cm away; `eye` is relative to 60 cm.
+  const back = (s: number): [number, number, number] => [0, 0, 0.2 * Math.min(1, s)];
+  it('draws from where the eyes are, and in step with them', () => {
+    expect(end(follow(back, 5, 30, 30, { settings: { scaleLocked: true } }), 2)).toBeCloseTo(2, 0);
+    expect(end(follow(s => [0.1 * Math.min(1, s), 0, 0], 5, 30, 30, { settings: { scaleLocked: true } }), 0)).toBeCloseTo(1, 0);
+  });
+  it('corrects a wrongly guessed camera with one true distance', () => {
+    for (const guess of [55, 90]) {
+      const wrong = follow(() => [0, 0, 0], 5, 30, 30, { settings: { scaleLocked: true, cameraFov: guess } }), shown = end(wrong, 2) + 6;
+      expect(Math.abs(shown - 6)).toBeGreaterThan(1);
+      const fov = fovFor(guess, shown, 6); expect(Math.abs(fov - FOV)).toBeLessThan(3);
+      const right = follow(back, 5, 30, 30, { settings: { scaleLocked: true, cameraFov: fov } }); expect(Math.abs(end(right, 2) - 2)).toBeLessThan(0.25);
+    }
+  });
+  it('changes camera angle and lock while running without a jump, and keeps the distance when centred again', () => {
+    const { core } = follow(back, 5, 30, 30, { settings: { scaleLocked: false } }), { eye } = core.head.state;
+    let now = 7500, z = eye.z, most = 0; const run = (n: number) => { for (let i = 0; i < n; i++) { now += 1000 / 60; core.head.update(1 / 60, now); most = Math.max(most, Math.abs(eye.z - z)); z = eye.z; } };
+    core.head.configure(0.45, false, true, FOV); run(10); core.head.configure(0.45, false, true, FOV - 12); run(15); expect(most).toBeLessThan(0.25);
+    const before = core.head.reading.absolute.z; core.head.recenter(); expect(core.head.reading.absolute.z).toBe(before);
+  });
+  it('leaves the drawn eye as it is at a strength of 1', () => {
+    const e = effectiveEye({ x: 1, y: -0.5, z: 4.4 }, 1); expect([e.x, e.y, e.z]).toEqual([1, -0.5, 4.4]);
   });
 });

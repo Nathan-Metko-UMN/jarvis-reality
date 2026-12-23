@@ -36,7 +36,7 @@ export function createCheck(sh: Shell, meter: Meter, close: () => void) {
 
   const card = h('div', { class: 'check-card panel' },
     h('h2', {}, 'Gesture check'),
-    h('p', {}, `${CHECK_TASKS.length} short tasks, a little over a minute. Do what the big line says; the app shows whether it saw it. Nothing in your scene changes.`),
+    h('p', {}, `${CHECK_TASKS.length} short tasks, about a minute and a half. Do what the big line says; the app shows whether it saw it. Nothing in your scene changes.`),
     h('p', { class: 'hint only-mouse' }, 'You are using the mouse. The check is about your real hands: restart the app and use the camera.'),
     h('div', { class: 'row' }, button({ label: 'Cancel', class: 'ghost', onclick: () => stop() }), button({ label: 'Start', class: 'primary big', onclick: () => begin() })));
 

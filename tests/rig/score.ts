@@ -13,6 +13,8 @@ export interface Scenario {
   unit?: string;
   /** relative number of attempts; idle minutes are long and need few */
   share?: number;
+  /** Swipes are meant here; anywhere else one spoils the attempt. */
+  swipes?: true;
   run(app: App): Promise<Outcome>;
 }
 export interface Job { id: string; view: ViewName; cond: number; from: number; to: number }
@@ -27,7 +29,10 @@ export async function attempt(s: Scenario, setup: Setup, spy?: (app: App) => voi
   if (s.mode === 'workspace') await openWorkspace();
   const app = new App(setup);
   spy?.(app);
-  try { return await s.run(app); } finally { app.end(); }
+  try {
+    const o = await s.run(app), n = s.swipes ? 0 : app.count('swipe');
+    return n ? { ...o, ok: false, why: 'took it for a swipe', unwanted: (o.unwanted ?? 0) + n, err: s.id.startsWith('idle') ? (o.err ?? 0) + n : o.err } : o;
+  } finally { app.end(); }
 }
 export async function runJob(s: Scenario, job: Job): Promise<Row> {
   const row: Row = { id: s.id, view: job.view, cond: CONDITIONS[job.cond].name, n: 0, ok: 0, react: [], unwanted: 0, err: [], why: {}, by: {}, crashes: [] };

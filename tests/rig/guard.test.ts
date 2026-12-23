@@ -13,9 +13,10 @@ import { PEOPLE } from './person';
 import { judge } from './replayLog';
 import { runJob, type Scenario } from './score';
 import { CONDITIONS } from './sensor';
+import { SWIPES } from './swipes';
 import { WORKSPACE } from './workspace';
 
-const ALL: Scenario[] = [...WORKSPACE, ...BUTTONS, ...MUSIC], IDEAL = CONDITIONS.findIndex((c) => c.ideal);
+const ALL: Scenario[] = [...WORKSPACE, ...SWIPES, ...BUTTONS, ...MUSIC], IDEAL = CONDITIONS.findIndex((c) => c.ideal);
 const share = async (id: string, cond: number, n: number, view: 'room' | 'ar' = ALL.find((s) => s.id === id)!.views[0]) => {
   const r = await runJob(ALL.find((s) => s.id === id)!, { id, view, cond, from: 0, to: n });
   expect(r.crashes, `${id} crashed`).toEqual([]);

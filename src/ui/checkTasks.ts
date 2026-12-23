@@ -2,6 +2,7 @@
  *  The cube is the check's own, so nothing the user has open is ever touched. */
 import { clamp } from '../core/math';
 import { projectToScreen } from '../core/projection';
+import { Swipes } from './swipe';
 import type { HandState, ModeName, Quat, ScreenInfo, Side, TrackingFrame, Vec3, ViewName } from '../core/types';
 
 const SIDES: readonly Side[] = ['left', 'right'];
@@ -92,6 +93,7 @@ const shiftX = (s: Sight) => projectToScreen(s.cube.pos, s.eye, s.screen).x - pr
 /** Which way the cube goes when the hand goes to the screen: into the room, but nearer in the camera picture, as in a mirror. */
 const forward = (c: PracticeCube, s: Sight) => (HOME.z - c.pos.z) * (s.view === 'ar' ? -1 : 1) / DEPTH;
 const DEPTH = 0.7, TURN = 0.6;
+const big = (what: 'side' | 'both') => (): Judge => { const swipes = new Swipes(); let done = false; return s => +(done ||= swipes.update(s.frame.hands, s.dt, false)?.what === what); };
 
 export const CHECK_TASKS: readonly CheckTask[] = [
   { id: 'open-both', mode: 'workspace', prompt: 'Hold both open hands up', tip: 'Palms toward the camera, fingers apart.', seconds: 7, judge: held(.8, s => SIDES.every(d => isOpen(s.frame.hands[d]))) },
@@ -111,7 +113,9 @@ export const CHECK_TASKS: readonly CheckTask[] = [
     let n = 0, t = 0;
     return s => { t = any(s, h => fingerCount(h) === n + 1) ? t + s.dt : 0; if (t > .2) { n++; t = 0; } return n / 5; };
   } },
-  { id: 'swipe', mode: 'music', prompt: 'Swipe quickly left and right', tip: 'Three or four times, with a pointing finger, as if brushing strings.', seconds: 7, judge: () => {
+  { id: 'big-swipe', mode: 'music', prompt: 'Swing one open hand to the side', tip: 'Quickly and far, about 12 inches, as if you turn a big page.', seconds: 8, judge: big('side') },
+  { id: 'big-both', mode: 'music', prompt: 'Swing both open hands to the same side', tip: 'Both together, quickly.', seconds: 8, judge: big('both') },
+  { id: 'swipe', mode: 'music', prompt: 'Brush quickly left and right', tip: 'Three or four times, with a pointing finger, as if brushing strings.', seconds: 7, judge: () => {
     const last = { left: { x: 0, dir: 0, n: 0 }, right: { x: 0, dir: 0, n: 0 } };
     return s => {
       let best = 0;

@@ -148,7 +148,7 @@
 .jr .drawer { position: absolute; top: 5.2rem; right: calc(.6rem + 2.4vw); bottom: 1rem; width: 23rem; display: flex; flex-direction: column; }
 .jr :is(.drawer, .help-box) header { display: flex; align-items: center; justify-content: space-between; padding: .5rem .6rem .5rem 1.3rem; border-bottom: 1px solid var(--line); }
 .jr :is(.drawer, .help-box) h2 { font-size: 1.2rem; }
-.jr .drawer-body { flex: 1; padding: .2rem 1.3rem 1rem; }
+.jr .drawer-body { flex: 1; padding: .2rem 1.3rem 1rem; } .jr .drawer-body .item { overflow-wrap: anywhere; }
 .jr .group { padding: 1rem 0; display: flex; flex-direction: column; gap: .8rem; border-bottom: 1px solid var(--line); }
 .jr .group h3 { font-size: 1.07rem; } .jr .group > .btn { align-self: flex-start; }
 .jr .group .item { padding: 0 .3rem !important; }
@@ -239,6 +239,19 @@
 .jr .calib3-look { max-width: calc(100% - 4rem); padding: .9rem 1.5rem .8rem; display: grid; gap: .4rem; justify-items: center; } .jr .calib3-look h2 { font-size: 1.5rem; } .jr .calib3-look p { font-size: 1rem; } .jr .calib3-look .slider { width: 13rem; margin-right: 1rem; }
 .jr .calib3-notes { max-width: 52rem; margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem; } .jr .calib3-notes li { display: flex; align-items: center; gap: 1rem; text-align: left; color: var(--am); font-size: .93rem; }
 .jr .offer { display: flex; align-items: center; gap: .6rem; padding: .5rem .6rem .5rem 1.3rem; }
+
+.jr .slider.locked { opacity: .45; } .jr .slider.locked .bar { cursor: default; } .jr .btn:disabled { opacity: .45; pointer-events: none; }
+.jr .card-tool { display: grid; justify-items: center; gap: 1rem; } .jr .card-tool output { font-size: 1.4rem; color: var(--cy); font-variant-numeric: tabular-nums; }
+.jr .calib3-ask .check-ring:is([data-way="near"], [data-way="far"])::after { content: ""; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 2px solid #fff; grid-area: 1 / 1; transform: scale(var(--size, 1)); }
+.jr .calib3-ask .check-ring:is([data-way="near"], [data-way="far"])::before { content: ""; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px dashed var(--dim); grid-area: 1 / 1; transform: scale(var(--goal, 1)); }
+.jr .calib3-far { display: grid; justify-items: center; gap: .9rem; margin-top: 1.2rem; } .jr .calib3-far > div { display: flex; align-items: center; gap: 1.6rem; }
+.jr .calib3-far output { min-width: 15rem; font-size: 3.4rem; font-weight: 250; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; } .jr .calib3-far output small { display: block; margin-top: .5rem; font-size: 1.15rem; font-weight: 350; color: var(--dim); }
+.jr .calib3-far .btn.step { background: var(--fill); border: 1px solid var(--line); border-radius: 50%; width: 3.6rem; height: 3.6rem; font-size: 1.6rem; justify-content: center; }
+
+/* a big swipe turned the page */
+.jr .swiped { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0; display: grid; place-content: center; justify-items: center; gap: .5rem; text-align: center; text-shadow: 0 0 1.4rem #03070b, 0 0 .5rem #03070b; }
+.jr .swiped b { font-size: 3.6rem; font-weight: 250; line-height: 1.1; color: #fff; } .jr .swiped span { font-size: 1.15rem; color: var(--ink); }
+.jr .swiped i { width: 16rem; height: 2px; background: linear-gradient(90deg, transparent, var(--cy)); } .jr .swiped[data-dir="left"] i { rotate: 180deg; } .jr .swiped[data-dir="up"] i { width: 2px; height: 5rem; background: linear-gradient(0deg, transparent, var(--cy)); }
 
 /* messages */
 .jr .toasts { display: flex; flex-direction: column; align-items: center; gap: .5rem; max-width: min(40rem, 60vw); z-index: 6; }
