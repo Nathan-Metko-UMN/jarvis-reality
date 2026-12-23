@@ -30,6 +30,8 @@ export function cameraEffects(s: MediaStream | null): string[] {
 }
 const OWN_BOX = /\blogi|brio|streamcam|lifecam|c9\d\d|razer|kiyo|elgato|facecam|insta360|obsbot|anker|droidcam|virtual|\bobs\b|iphone|android|phone/i;
 const facesUser = (c: { facingMode?: string | string[] } | undefined) => !!c?.facingMode?.includes('user');
+/** The camera says that it is the one in the frame of a laptop. */
+export const surelyInLid = (s: MediaStream | null): boolean => { const t = s?.getVideoTracks()[0]; return !!t && facesUser(t.getCapabilities?.()) && !OWN_BOX.test(t.label); };
 /** Whether this may be the camera in the frame of a laptop. It is one unless something speaks against it: few drivers tell. */
 export async function maybeInLid(s: MediaStream | null): Promise<boolean> {
   const track = s?.getVideoTracks()[0];

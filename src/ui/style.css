@@ -229,24 +229,9 @@
 .jr .cube3 i { position: absolute; width: 100px; height: 100px; left: -50px; top: -50px; background: rgba(53, 224, 255, .1); border: 1px solid var(--cy); } .jr .cube3.held i { background: rgba(53, 224, 255, .28); border-color: #fff; }
 .jr .cube3 .f { transform: translateZ(50px); background: rgba(53, 224, 255, .3); } .jr .cube3 .k { transform: rotateY(180deg) translateZ(50px); } .jr .cube3 .l { transform: rotateY(-90deg) translateZ(50px); } .jr .cube3 .r { transform: rotateY(90deg) translateZ(50px); } .jr .cube3 .t { transform: rotateX(90deg) translateZ(50px); } .jr .cube3 .b { transform: rotateX(-90deg) translateZ(50px); }
 
-/* 3D calibration: the scene stays visible, and in its last step it is all there is to look at */
-.jr .calib3 { background: rgba(3, 7, 11, .8); } .jr .calib3.see { background: none; justify-content: flex-end; padding-bottom: 3vh; }
-.jr .calib3 h2 { font-size: 2.2rem; font-weight: 300; line-height: 1.15; } .jr .calib3 p { font-size: 1.15rem; color: var(--dim); }
-.jr .calib3-ask { display: grid; justify-items: center; gap: 1rem; padding: 1rem 2rem; } .jr .calib3-ask .check-ring { width: 8rem; height: 8rem; margin: 1.6rem 0 .4rem; } .jr .calib3-ask .row { margin-top: 1.4rem; }
-.jr .calib3-ask > b { font-weight: 350; min-height: 1.35em; }
-.jr .calib3-ask .check-ring .ic { width: 4rem; height: 4rem; } .jr .check-ring[data-way="right"] .ic { display: block; } .jr .check-ring[data-way="left"] .ic { display: block; rotate: 180deg; }
-.jr .calib3-ask .check-ring[data-way=""]::after { content: ""; width: .7rem; height: .7rem; border-radius: 50%; background: #fff; grid-area: 1 / 1; }
-.jr .calib3-look { max-width: calc(100% - 4rem); padding: .9rem 1.5rem .8rem; display: grid; gap: .4rem; justify-items: center; } .jr .calib3-look h2 { font-size: 1.5rem; } .jr .calib3-look p { font-size: 1rem; } .jr .calib3-look .slider { width: 13rem; margin-right: 1rem; }
-.jr .calib3-notes { max-width: 52rem; margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem; } .jr .calib3-notes li { display: flex; align-items: center; gap: 1rem; text-align: left; color: var(--am); font-size: .93rem; }
-.jr .offer { display: flex; align-items: center; gap: .6rem; padding: .5rem .6rem .5rem 1.3rem; }
 
 .jr .slider.locked { opacity: .45; } .jr .slider.locked .bar { cursor: default; } .jr .btn:disabled { opacity: .45; pointer-events: none; }
 .jr .card-tool { display: grid; justify-items: center; gap: 1rem; } .jr .card-tool output { font-size: 1.4rem; color: var(--cy); font-variant-numeric: tabular-nums; }
-.jr .calib3-ask .check-ring:is([data-way="near"], [data-way="far"])::after { content: ""; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 2px solid #fff; grid-area: 1 / 1; transform: scale(var(--size, 1)); }
-.jr .calib3-ask .check-ring:is([data-way="near"], [data-way="far"])::before { content: ""; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px dashed var(--dim); grid-area: 1 / 1; transform: scale(var(--goal, 1)); }
-.jr .calib3-far { display: grid; justify-items: center; gap: .9rem; margin-top: 1.2rem; } .jr .calib3-far > div { display: flex; align-items: center; gap: 1.6rem; }
-.jr .calib3-far output { min-width: 15rem; font-size: 3.4rem; font-weight: 250; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; } .jr .calib3-far output small { display: block; margin-top: .5rem; font-size: 1.15rem; font-weight: 350; color: var(--dim); }
-.jr .calib3-far .btn.step { background: var(--fill); border: 1px solid var(--line); border-radius: 50%; width: 3.6rem; height: 3.6rem; font-size: 1.6rem; justify-content: center; }
 
 /* a big swipe turned the page */
 .jr .swiped { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0; display: grid; place-content: center; justify-items: center; gap: .5rem; text-align: center; text-shadow: 0 0 1.4rem #03070b, 0 0 .5rem #03070b; }

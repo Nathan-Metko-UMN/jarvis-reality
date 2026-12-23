@@ -8,6 +8,8 @@ import type { RawFace } from './protocol';
 const HOLD_S = 0.5;
 /** seconds for which the room stays as it is when the face is lost: a hand in front of it, or a head turned away, has not moved the eyes */
 const STAY_S = 4;
+/** seconds without a face after which somebody may sit elsewhere */
+const AWAY_S = 10;
 /** MediaPipe fits its canonical face with a fixed virtual camera of this vertical field of view. */
 const MATRIX_FOV = (63 * Math.PI) / 180;
 const IRIS_MM = 11.7;
@@ -66,7 +68,7 @@ export const createHeadState = (): HeadState => ({
   present: false, eye: { ...NEUTRAL_EYE }, yaw: 0, pitch: 0, roll: 0, mouthOpen: 0, smile: 0, browRaise: 0, blink: false,
 });
 
-/** What the 3D calibration needs: the head as measured, not the smoothed, predicted, flipped and faded one in HeadState. */
+/** For the settings and the log: the head as measured, not the smoothed, predicted, flipped and faded one in HeadState. */
 export interface HeadReading {
   /** a face was seen within the last half second */
   seen: boolean;
@@ -85,6 +87,8 @@ export interface HeadReading {
   strength: number;
   /** degrees by which the camera is thought to look down on the screen's normal */
   tilt: number;
+  /** the camera is thought to stand beside this screen, not on it */
+  aside: boolean;
 }
 /** The effect fades out above the first lag and comes back below the second (ms), so that it does not flicker in between. */
 const TOO_LATE = 180, IN_TIME = 160;
@@ -98,7 +102,7 @@ const BLEND = 0.8, BLEND_MAX = 0.045;
 
 export class HeadChannel {
   readonly state = createHeadState();
-  readonly reading: HeadReading = { seen: false, count: 0, eye: { ...NEUTRAL_EYE }, absolute: { ...NEUTRAL_EYE }, lagMs: 0, fps: 0, strength: 1, tilt: 0 };
+  readonly reading: HeadReading = { seen: false, count: 0, eye: { ...NEUTRAL_EYE }, absolute: { ...NEUTRAL_EYE }, lagMs: 0, fps: 0, strength: 1, tilt: 0, aside: false };
   private readonly geometry = new FaceGeometry();
   private readonly pose: HeadPose = { eye: { ...NEUTRAL_EYE }, yaw: 0, pitch: 0, roll: 0 };
   // Little smoothing: the face model has steadied its points already, and whatever is late here makes the room swim.
@@ -129,6 +133,8 @@ export class HeadChannel {
   private every = 0; private age = 0; private fresh = false; private late = false;
   /** Settings: strength of the effect, reversed, and "the camera is not on this screen". */
   private strength = 1; private flip = 1; private centred = false; private focal = 0; private mirrored = false;
+  /** They sit so far beside the camera that it cannot be on this screen: a laptop next to the monitor. */
+  private aside = false; private half = Infinity; private auto = true; private elsewhere = false;
   /** The camera, from the middle of the picture; how far below it eyes usually are; and radians by which it looks down on the screen's normal. */
   private camX = 0; private camY = 1; private below = -0.6; private lid = false; private tilt = 0;
   private blinkClosed = false; private blinkEdge = false; private seen = false;
@@ -140,9 +146,10 @@ export class HeadChannel {
   /** Another camera means another viewpoint: forget where the user sits. */
   forgetOrigin() { this.origin = null; this.settled = this.waited = 0; this.sure = false; }
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
-    const { geometry: g, origin: o, raw, xy, z } = this, was = `${this.camX} ${this.camY} ${this.tilt} ${this.flip} ${this.centred} ${this.strength} ${g.eyes} ${this.focal} ${this.mirrored}`;
+    const { geometry: g, origin: o, raw, xy, z } = this, was = `${this.camX} ${this.camY} ${this.tilt} ${this.flip} ${this.centred} ${this.aside} ${this.strength} ${g.eyes} ${this.focal} ${this.mirrored}`;
     this.camX = screen.cameraX ?? 0; this.camY = screen.cameraY ?? screen.height / 2;
-    this.below = -(0.3 * (screen.display ?? screen.height) + LENS); this.lid = screen.lid === true;
+    this.below = -(0.3 * (screen.display ?? screen.height) + LENS); const lid = screen.lid === true; if (lid !== this.lid) this.reseat(); this.lid = lid;
+    this.auto = s.auto3d; this.elsewhere = screen.elsewhere === true; this.half = (screen.displayWidth ?? Infinity) / 2;
     g.eyes = s.eyes; this.centred = s.centred; this.flip = s.headFlip ? -1 : 1; this.strength = Math.max(1, s.parallax);
     // A wider view angle puts everything nearer, but as many centimetres beside the camera as before.
     const focal = 1 / Math.tan((s.cameraFov * Math.PI) / 360), k = this.focal ? focal / this.focal : 1;
@@ -154,14 +161,19 @@ export class HeadChannel {
       raw[0] *= m; raw[2] *= k; xy.x[0] *= m; xy.v[0] *= m; z.x[0] *= k; z.v[0] *= k; this.rest[0] *= m; this.rest[2] *= k; this.goal.fill(0); this.gate.reset();
     }
     this.level(); this.tell();
-    if (!this.direct && was !== `${this.camX} ${this.camY} ${this.tilt} ${this.flip} ${this.centred} ${this.strength} ${g.eyes} ${this.focal} ${this.mirrored}`) this.rejoin = 0;
+    if (!this.direct && was !== `${this.camX} ${this.camY} ${this.tilt} ${this.flip} ${this.centred} ${this.aside} ${this.strength} ${g.eyes} ${this.focal} ${this.mirrored}`) this.rejoin = 0;
   }
+  /** Somebody who sits here cannot have the camera on this screen. */
+  private beside(x: number) { return this.auto && !this.lid && (this.elsewhere || Math.abs(x) > this.half * (this.aside ? 0.9 : 1.1)); }
+  /** Look for the seat again; the old one holds until then. */
+  private reseat() { this.seated = this.settled = 0; this.sure = false; }
   /** The camera in the lid of a laptop looks straight out of its screen. One on top of a monitor points anywhere, but people look
    *  at a screen from about level with its upper part, so the seat tells how it is turned. */
   private level() {
     const o = this.origin;
     this.tilt = this.direct || this.lid || !o ? 0 : Math.atan2(o.y, o.z) - Math.asin(clamp(this.below / Math.hypot(o.y, o.z), -1, 1));
-    this.reading.tilt = Math.round((this.tilt * 180) / Math.PI);
+    this.aside = !this.direct && !!o && this.beside(o.x);
+    this.reading.tilt = Math.round((this.tilt * 180) / Math.PI); this.reading.aside = this.aside;
   }
   /** From the camera's axes to the screen's: origin in the middle of the picture. */
   private toScreen(x: number, y: number, z: number, out: Vec3): Vec3 {
@@ -194,6 +206,7 @@ export class HeadChannel {
     r.count++; this.tell();
     if (this.direct) { this.glide.snap(ang); return; }
     this.every = gap > 0.6 ? this.every : this.every ? this.every + (gap - this.every) * 0.15 : gap;
+    if (gap > AWAY_S && !this.sure) this.reseat(); // they may come back to another chair
     if (gap > 0.6) { this.xy.reset(); this.z.reset(); this.angles.reset(); this.gate.reset(); this.rejoin = 0; }
     const dt = Math.max(0.001, Math.min(gap, 0.6));
     if (!this.gate.accept(raw, dt)) return;
@@ -216,7 +229,10 @@ export class HeadChannel {
       this.seated = 0;
     } else {
       this.seated += step;
-      if (this.seated > 20 || this.settled < 4 || Math.hypot(rest[0] - o.x, rest[1] - o.y, rest[2] - o.z) < 0.8) return;
+      if (this.settled < 4 || Math.hypot(rest[0] - o.x, rest[1] - o.y, rest[2] - o.z) < 0.8) return;
+      // Later only for somebody who has moved in front of another screen, or back: the room would be drawn from a wrong side for good.
+      const beside = this.beside(rest[0]);
+      if (this.seated > 20 && (beside === this.aside || (beside && this.settled < 10))) return;
     }
     this.sit(xy.x[0], xy.x[1], z.x[0]);
   }
@@ -236,7 +252,7 @@ export class HeadChannel {
     if (this.direct || (!o && (this.autoCenter || !this.seen))) return NEUTRAL_EYE;
     const q = o ?? NEUTRAL_EYE;
     this.toScreen(q.x, q.y, q.z, h);
-    if (this.centred) h.x = h.y = 0;
+    if (this.centred || this.aside) h.x = h.y = 0;
     else if (this.flip < 0) h.x = 2 * this.camX - h.x; // a picture seen in the mirror has the seat on the other side as well
     return h;
   }

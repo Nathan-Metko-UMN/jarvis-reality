@@ -2,7 +2,7 @@ import { INSTRUMENTS, LOOP_TRACKS, type ModeName } from '../core/types';
 
 export type KeyAction =
   | { do: 'instrument' | 'loop'; index: number }
-  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'camera' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' | 'log' | 'perf' | 'calibrate3d' }
+  | { do: 'playStop' | 'tap' | 'switchMode' | 'recenter' | 'camera' | 'help' | 'fullscreen' | 'open' | 'undo' | 'delete' | 'close' | 'confirm' | 'log' | 'perf' }
   /** Swallow the key: its default would do something surprising (scroll, reload, move focus). */
   | { do: 'nothing' };
 
@@ -55,7 +55,6 @@ export function mapKey(e: KeyLike, c: KeyContext): KeyAction | null {
     case 'KeyF': return { do: 'fullscreen' };
     case 'KeyL': return { do: 'log' };
     case 'KeyP': return { do: 'perf' };
-    case 'KeyC': return { do: 'calibrate3d' };
     case 'Delete': case 'Backspace': return c.mode === 'workspace' ? { do: 'delete' } : null;
   }
   return null;

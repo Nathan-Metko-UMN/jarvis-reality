@@ -1,6 +1,11 @@
 import type { AudioEngine, DiagLog, ModeName, MusicMode, Settings, SettingsStore, Tracker, Workspace } from '../core/types';
-import type { HeadSense } from './headTrial';
 
+/** The head as the tracker measures it (tracking/headTracker.ts), before the 3D effect smooths, turns around or fades it. */
+export interface HeadSense {
+  readonly seen: boolean;
+  /** Eye position from the middle of the picture, units of 10 cm. */
+  readonly absolute: { x: number; y: number; z: number };
+}
 export interface UIDeps {
   root: HTMLElement; settings: SettingsStore; tracker: Tracker; audio: AudioEngine; workspace: Workspace; music: MusicMode;
   getMode(): ModeName; setMode(m: ModeName): void;
@@ -13,7 +18,7 @@ export interface UIDeps {
   log: DiagLog;
   /** Pictures of the 3D scene really drawn per second, if known; without it the UI counts animation frames. */
   pictureFps?(): number;
-  /** The head as measured, for the 3D calibration. Without it the calibration has to make do with the shown eye position. */
+  /** The head as measured. */
   head?(): Readonly<HeadSense>;
   /** Optional native file dialog. Chromium refuses to open <input type=file> without a real click or key press,
    *  so without this an air pinch on "Open" can only explain what to do. */
@@ -39,8 +44,6 @@ export interface Shell {
   closePanel(): void;
   /** Screen size with a bank card. */
   calibrate(): void;
-  /** Fits the head-tracked 3D view to the user. */
-  calibrate3d(): void;
   /** The guided gesture check. */
   check(): void;
   /** Writes the test log and tells the user where it is. Resolves to its path, or '' when that failed. */

@@ -1,20 +1,20 @@
-import { openedCamera } from '../core/scaleLock';
+import { openedCamera } from '../core/auto3d';
 import { DEFAULT_SETTINGS } from '../core/settings';
 import type { Settings } from '../core/types';
 import { clamp } from '../core/math';
 import { bindGesture } from './airdom';
 import { button, deviceList, segmented, slider, toggle, type SliderOptions } from './controls';
-import { h, setAttr, setClass } from './dom';
+import { h, setAttr, setClass, setText } from './dom';
 import { createMicList } from './microphone';
-import { FOV_MAX, FOV_MIN } from './headTrial';
 import type { Shell } from './shell';
 import { effectsText } from './soundPanel';
 import { CARD_MM, cardPxFor, inchesFromCard } from './tempo';
 
 type NumKey = 'screenInches' | 'cameraFov' | 'parallax' | 'smoothing' | 'reach' | 'bloom' | 'masterVolume' | 'cameraDim' | 'effects';
-type FlagKey = 'arMusic' | 'arWorkspace' | 'showCamera' | 'armFx' | 'cameraMirrored' | 'headFlip' | 'swipes' | 'scaleLocked' | 'centred';
-/** Not to be changed by accident while the real scale is locked. */
-const LOCKED: ReadonlySet<NumKey> = new Set(['screenInches', 'cameraFov', 'parallax']);
+type FlagKey = 'arMusic' | 'arWorkspace' | 'showCamera' | 'armFx' | 'cameraMirrored' | 'headFlip' | 'swipes' | 'auto3d' | 'centred';
+/** What the app sets by itself. */
+const AUTOMATIC: ReadonlySet<NumKey> = new Set(['screenInches', 'parallax']);
+const FOV_MIN = 40, FOV_MAX = 120;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 export const PRIVACY = 'Video and sound never leave this computer.';
 
@@ -41,7 +41,7 @@ export function createSettingsPanel(sh: Shell) {
       settings.set({ cameraId: id });
       void sh.deps.startCamera(id).catch(() => { /* the start screen shows the reason */ }); },
   });
-  const mics = createMicList(sh);
+  const mics = createMicList(sh), away = h('p', { class: 'hint' }), from = h('p', { class: 'hint' });
   const group = (title: string, ...c: Node[]) => h('section', { class: 'group' }, h('h3', {}, title), ...c);
   const scroll = h('div', { class: 'drawer-body', 'data-air': 'scroll' },
     group('Test',
@@ -54,7 +54,7 @@ export function createSettingsPanel(sh: Shell) {
       num('effects', { label: 'Visual effects', min: 0, max: 1, step: 0.05, format: effectsText, hint: 'From calm, thin lines to a full light show.' }),
       num('bloom', { label: 'Glow', min: 0, max: 1, step: 0.05, format: pct }),
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Quality'), quality.el, h('p', { class: 'hint' }, 'Auto keeps enough graphics power free for hand tracking. Choose Low if it still stutters.'))),
-    group('Camera', cams.el, num('cameraFov', { label: 'Camera view angle', min: FOV_MIN, max: FOV_MAX, step: 1, format: v => `${Math.round(v)}°`, hint: 'How wide your webcam sees. Most laptops are 65 to 80.' }),
+    group('Camera', cams.el, num('cameraFov', { label: 'Camera view angle', min: FOV_MIN, max: FOV_MAX, step: 1, format: v => `${Math.round(v)}°`, hint: 'How wide your webcam sees. Cameras do not tell, so the app starts with a typical value.' }), away,
       flag('cameraMirrored', 'Camera picture is mirrored', 'Turn this on if you move your hand to the right and it goes left on the screen. Some cameras already flip their picture.'),
       flag('showCamera', 'Small camera preview', 'Shown in the hologram room.')),
     group('Sound', h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Microphone, for the Voice instrument'), mics.el),
@@ -65,18 +65,17 @@ export function createSettingsPanel(sh: Shell) {
       num('smoothing', { label: 'Smoothing', min: 0, max: 1, step: 0.05, format: pct, hint: 'Higher is steadier, lower reacts faster.' }),
       num('reach', { label: 'Reach', min: 0.6, max: 2, step: 0.05, format: v => `${v.toFixed(2)}x`, hint: 'In the hologram room: higher means less hand travel.' })),
     group('Screen and depth',
-      button({ label: '3D calibration', class: 'small', title: 'Fit the 3D view to you, about a minute (C)', onclick: () => sh.calibrate3d() }),
-      flag('scaleLocked', 'Lock real scale', 'Keeps the room as deep and as big as it would really be. The 3D calibration measures what it needs. Unlock it to change the values by hand.', on => (on ? { parallax: 1 } : {})),
-      num('screenInches', { label: 'Screen size', min: 10, max: 75, step: 0.1, format: v => `${v.toFixed(1)}"`, hint: 'Diagonal of your display. It makes the 3D window effect true to life.' }),
+      flag('auto3d', 'Set up by itself', 'The app takes the size of your screen from Windows, sees where you sit, and shows everything as through a real window. Turn this off to change it by hand.'),
+      num('screenInches', { label: 'Screen size', min: 10, max: 75, step: 0.1, format: v => `${v.toFixed(1)}"` }), from,
       size,
       h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Draw the room for'), eyes.el, h('p', { class: 'hint' }, 'With one eye closed the room looks deepest, because two eyes can tell that a screen is flat.')),
-      flag('centred', 'The camera is not on this screen', 'Turn this on if your camera stands somewhere else. The room is then drawn as if you sat right in front of it when you press R.'),
+      flag('centred', 'The camera is not on this screen', 'The app notices a camera that stands far to one side. Turn this on for one that stands closer: the room is then drawn as if you sat right in front of the middle.'),
       flag('headFlip', 'Turn the head effect around', 'Turn this on if the room moves the wrong way when you move your head.'),
-      num('parallax', { label: 'Head depth effect', min: 0, max: 2, step: 0.05, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), hint: 'How much the room moves with your head. 1x is physically correct.' })),
+      num('parallax', { label: 'Head depth effect', min: 0, max: 2, step: 0.05, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), hint: 'How much the room moves with your head. 1x is what a real window does.' })),
     h('p', { class: 'hint' }, PRIVACY),
     button({ label: 'Reset settings', class: 'small ghost', onclick: () => {
-      const { seenIntro: _s, cameraId: _c, micId: _m, screenInches: _i, centred: _e, cameraMirrored: _r, cameraFov: _f, scaleLocked: _l, scaleCamera: _k, ...rest } = DEFAULT_SETTINGS;
-      settings.set(settings.value.scaleLocked ? { ...rest, parallax: 1 } : rest); sh.toast('Settings are back to normal. Devices, screen size and what is known about your camera were kept.', 'success');
+      const { seenIntro: _s, cameraId: _c, micId: _m, screenInches: _i, centred: _e, cameraMirrored: _r, cameraFov: _f, scaleCamera: _k, sizeKnown: _z, cameraAngles: _g, ...rest } = DEFAULT_SETTINGS;
+      settings.set(rest); sh.toast('Settings are back to normal and the 3D view sets itself up. Devices and what is known about your camera were kept.', 'success');
     } }));
   const el = h('aside', { class: 'panel drawer', 'data-air': 'surface', 'aria-label': 'Settings', onopen: () => { cams.fill(); mics.fill(); } },
     h('header', {}, h('h2', {}, 'Settings'), button({ icon: 'close', title: 'Close settings (Esc)', onclick: () => sh.closePanel() })), scroll);
@@ -84,12 +83,20 @@ export function createSettingsPanel(sh: Shell) {
   function sync(s: Readonly<Settings>) {
     for (const [k, c] of sliders) c.set(s[k]);
     for (const [k, c] of flags) c.set(s[k]);
-    for (const [k, c] of sliders) if (LOCKED.has(k)) setClass(c.el, 'locked', s.scaleLocked);
-    size.disabled = s.scaleLocked;
+    for (const [k, c] of sliders) if (AUTOMATIC.has(k)) setClass(c.el, 'locked', s.auto3d && (k === 'parallax' ? s.parallax !== 0 : s.sizeKnown));
+    size.disabled = s.auto3d && s.sizeKnown;
+    setText(from, s.sizeKnown ? 'The diagonal of your screen, from Windows.' : s.auto3d ? 'The diagonal of your screen. Windows does not know it, so please set it here.' : 'The diagonal of your screen.');
     quality.set(s.quality); eyes.set(s.eyes);
   }
   sync(settings.value);
-  return { el, sync };
+  return {
+    el, sync,
+    /** While the panel is open. */
+    update() {
+      const head = tracker.status.kind === 'running' ? sh.deps.head?.() : undefined, cm = head?.seen ? Math.round(head.absolute.z * 10) : 0;
+      setText(away, !head ? '' : cm ? `With this angle your eyes seem to be ${(cm / 2.54).toFixed(0)} in (${cm} cm) from the screen. If that is not right, move the slider until it is.` : 'No face in view.');
+    },
+  };
 }
 
 /** An outline to drag until it is as big as a real bank card: that gives the true size of the display. */

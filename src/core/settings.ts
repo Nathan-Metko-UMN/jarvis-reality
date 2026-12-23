@@ -2,7 +2,7 @@ import { clamp } from './math';
 import type { Settings, SettingsStore, ScreenInfo } from './types';
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: '', screenInches: 15, cameraFov: 70, parallax: 1, smoothing: 0.45, reach: 1,
-  bloom: 0.35, quality: 'auto', cameraMirrored: false, headFlip: false, scaleLocked: false, scaleCamera: '', centred: false, eyes: 'both', swipes: true, showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
+  bloom: 0.35, quality: 'auto', cameraMirrored: false, headFlip: false, auto3d: true, sizeKnown: false, scaleCamera: '', cameraAngles: {}, centred: false, eyes: 'both', swipes: true, showCamera: true, masterVolume: 0.8, bpm: 100, key: 9,
   scale: 'minorPentatonic', pitchSnap: 0.7, armFx: true, seenIntro: false,
   arMusic: true, arWorkspace: false, cameraDim: 0.45, effects: 0.35, micId: '',
 };
@@ -13,8 +13,9 @@ export function createSettings(storage: Pick<Storage, 'getItem' | 'setItem'> | n
     const saved = JSON.parse(storage?.getItem(KEY) ?? '{}');
     // Files from the first two previews hold every default of their time; those are not the user's choices.
     if (!('cameraMirrored' in saved)) { delete saved.quality; if (!('effects' in saved)) delete saved.bloom; }
-    // Earlier versions drew the room so late on slow computers that it seemed inverted, and offered this as the cure.
-    if (!('centred' in saved)) delete saved.headFlip;
+    // Up to preview 5 the 3D view had to be set up by hand; now the app does. An effect that was switched off stays off.
+    if (!('auto3d' in saved)) { if (saved.parallax !== 0) delete saved.parallax; delete saved.headFlip; }
+    const angles = saved.cameraAngles; if (!angles || Array.isArray(angles) || Object.values(angles).some(v => typeof v !== 'number')) delete saved.cameraAngles;
     for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[])
       if (typeof saved[k] === typeof DEFAULT_SETTINGS[k]) (value as any)[k] = saved[k];
   } catch { /* corrupt settings: use defaults */ }
@@ -33,10 +34,10 @@ export function createSettings(storage: Pick<Storage, 'getItem' | 'setItem'> | n
 export const LENS = 0.06;
 /** Window size in world units, from the display diagonal and how much of the display the window covers. `at`: where on the
  *  display the picture begins, in the same pixels; lid: it is the screen of a laptop, with the camera in its frame. */
-export function screenInfo(inches: number, pxW: number, pxH: number, dispW: number, dispH: number, at: { left: number; top: number; lid?: boolean } = { left: 0, top: 0 }): ScreenInfo {
+export function screenInfo(inches: number, pxW: number, pxH: number, dispW: number, dispH: number, at: { left: number; top: number; lid?: boolean; elsewhere?: boolean } = { left: 0, top: 0 }): ScreenInfo {
   const unitsPerPx = (inches * 0.254) / Math.hypot(dispW || pxW, dispH || pxH);
   // A window inside the display; one that covers it has no place to be wrong about.
   const left = pxW >= dispW - 2 ? 0 : clamp(at.left, 0, dispW - pxW), top = pxH >= dispH - 2 ? 0 : clamp(at.top, 0, dispH - pxH);
-  return { width: pxW * unitsPerPx, height: pxH * unitsPerPx, pxWidth: pxW, pxHeight: pxH, lid: at.lid, display: (dispH || pxH) * unitsPerPx,
+  return { width: pxW * unitsPerPx, height: pxH * unitsPerPx, pxWidth: pxW, pxHeight: pxH, lid: at.lid, elsewhere: at.elsewhere, display: (dispH || pxH) * unitsPerPx, displayWidth: (dispW || pxW) * unitsPerPx,
     cameraX: ((dispW || pxW) / 2 - left - pxW / 2) * unitsPerPx, cameraY: (pxH / 2 + top) * unitsPerPx + LENS };
 }

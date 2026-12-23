@@ -31,7 +31,6 @@ const I = {
   loop: '<path d="M4 12V9.500A3.500 3.500 0 0 1 7.500 6H19M16 3l3 3-3 3M20 12v2.500a3.500 3.500 0 0 1-3.500 3.500H5M8 21l-3-3 3-3"/>',
   // app
   recenter: '<circle cx="12" cy="12" r="6"/><path d="M12 2.500V8M12 16v5.500M2.500 12H8M16 12h5.500"/>',
-  depth: '<path d="M3 4h18v16H3zM8 9h8v6H8zM3 4l5 5M21 4l-5 5M3 20l5-5M21 20l-5-5"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.300 9.500a2.800 2.800 0 1 1 4 2.500c-.9.5-1.300 1-1.300 2M12 16.800v.3"/>',
   settings: '<path d="M3 7h9M17 7h4M3 17h4M12 17h9"/><circle cx="14.500" cy="7" r="2.500"/><circle cx="9.500" cy="17" r="2.500"/>',
   fullscreen: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',

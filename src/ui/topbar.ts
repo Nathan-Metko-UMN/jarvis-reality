@@ -15,7 +15,6 @@ export function createTopbar(sh: Shell, openSettings: () => void, stopRecording:
   const toggleAr = () => { const k = arKey(deps.getMode()); settings.set({ [k]: !settings.value[k] }); };
   const ar = button({ icon: 'camera', title: 'Camera picture on or off (V)', onclick: toggleAr });
   const centre = button({ icon: 'recenter', title: 'I sit here now (R)', onclick: () => sh.recenter() });
-  const depth = button({ icon: 'depth', title: '3D calibration: fit the view to you (C)', class: 'for-workspace', onclick: () => sh.calibrate3d() });
   const gear = button({ icon: 'settings', title: 'Settings', onclick: openSettings });
   const quit = deps.quit ? button({ icon: 'close', title: 'Quit', onclick: () => deps.quit!() }) : null;
   // Beat, loops and recording go on in the workspace, where their controls are not: this is the way to see and stop them.
@@ -41,7 +40,7 @@ export function createTopbar(sh: Shell, openSettings: () => void, stopRecording:
     const s = Math.floor((performance.now() - recStart) / 1000);
     if (audio.capturing) setText(rec.lastElementChild!, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
   }
-  const el = h('header', { class: 'topbar', 'data-edge': 'top' }, h('div', { class: 'tools' }, modes.el, sound, rec), h('div', { class: 'tools' }, status, ar, centre, depth,
+  const el = h('header', { class: 'topbar', 'data-edge': 'top' }, h('div', { class: 'tools' }, modes.el, sound, rec), h('div', { class: 'tools' }, status, ar, centre,
     button({ icon: 'help', title: 'Gestures and shortcuts (H)', onclick: () => sh.toggleHelp(true) }), gear,
     button({ icon: 'fullscreen', title: 'Full screen (F11)', onclick: () => deps.toggleFullscreen() }), quit));
   let clock = 0;
@@ -50,7 +49,7 @@ export function createTopbar(sh: Shell, openSettings: () => void, stopRecording:
     sync(mode: ModeName, inAr: boolean) {
       if (mode === 'music' && halted) toggleSound();
       modes.set(mode); setClass(ar, 'on', inAr); setAttr(ar, 'aria-pressed', String(inAr));
-      centre.hidden = depth.hidden = inAr; // neither does anything without the head effect
+      centre.hidden = inAr; // it does nothing without the head effect
       if (quit) quit.hidden = !document.fullscreenElement;
     },
     update(ctx: FrameContext, st: TrackerStatus) {

@@ -1,10 +1,10 @@
 import { createPacer } from './core/pacer';
 import { saveFile, unsavedTakes } from './core/save';
 import { createSettings, screenInfo } from './core/settings';
-import { guardScale, openedCamera } from './core/scaleLock';
+import { createAuto3d, openedCamera } from './core/auto3d';
 import type { FrameContext, Mode, ModeName, ScreenInfo, Settings, Tracker, ViewName } from './core/types';
 import { createDiag, type Part } from './diag';
-import { describeMachine } from './diag/machine';
+import { describeMachine, type HostInfo } from './diag/machine';
 import { watchApp } from './diag/watch';
 import { createTracker, createSimTracker } from './tracking';
 import { createWorld } from './world';
@@ -13,7 +13,7 @@ import { createAudioEngine } from './audio';
 import { createMusicMode } from './music';
 import { createUI } from './ui';
 import { stampedName } from './ui/tempo';
-import { cameraEffects, maybeInLid } from './tracking/camera';
+import { cameraEffects, maybeInLid, surelyInLid } from './tracking/camera';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const settings = createSettings();
@@ -23,8 +23,8 @@ let tracker: Tracker = sim;
 
 /** The picture on the display. Window borders are the same on three sides; the rest of the height is the title bar. */
 /** The window is on the screen of a laptop; and the camera may be the one in its frame. */
-let panel = false, inLid = true;
-const place = () => { const edge = (outerWidth - innerWidth) / 2, s = screen as Screen & { availLeft?: number; availTop?: number }; return { left: screenX + edge - (s.availLeft ?? 0), top: screenY + outerHeight - innerHeight - edge - (s.availTop ?? 0), lid: panel && inLid }; };
+let panel = false, inLid = true, ownCamera = false;
+const place = () => { const edge = (outerWidth - innerWidth) / 2, s = screen as Screen & { availLeft?: number; availTop?: number }; return { left: screenX + edge - (s.availLeft ?? 0), top: screenY + outerHeight - innerHeight - edge - (s.availTop ?? 0), lid: panel && inLid, elsewhere: !panel && ownCamera }; };
 const measure = (): ScreenInfo =>
   screenInfo(settings.value.screenInches, innerWidth, innerHeight, screen.width, screen.height, place());
 let placed = '';
@@ -40,7 +40,7 @@ for (const m of Object.values(modes)) { world.scene.add(m.root); m.root.visible 
 
 const diag = createDiag({
   version: __APP_VERSION__, settings, save: saveFile,
-  describe: () => describeMachine(world.renderer.getContext(), tracker, { ...camera.diagnostics, tilt: camera.head.tilt }),
+  describe: () => describeMachine(world.renderer.getContext(), tracker, { ...camera.diagnostics, tilt: camera.head.tilt, aside: camera.head.aside }),
   probe: () => ({ drawing: world.diagnostics, mode, instrument: music.instrument, away: paused, delegate: camera.diagnostics.delegate, head: tracker === camera ? camera.head : sim.head }),
 });
 watchApp(diag, { camera, sim, music, workspace, ui: document.getElementById('ui')! });
@@ -149,14 +149,13 @@ const ui = createUI({
   head: () => (tracker === camera ? camera.head : sim.head),
 });
 
-const checkScale = guardScale(settings, () => (tracker === camera && camera.status.kind === 'running' ? openedCamera(camera.video) : ''), text => ui.toast(text));
 const EFFECTS_SAID = new Set<string>();
 let lookedAt: MediaStream | null = null;
 camera.onStatus(s => {
   if (s.kind !== 'running') return;
-  checkScale();
+  auto3d.camera();
   const stream = camera.video?.srcObject as MediaStream | null;
-  if (stream && stream !== lookedAt) { lookedAt = stream; void maybeInLid(stream).then(yes => { if (stream === lookedAt && yes !== inLid) { inLid = yes; applySettings(); } }); }
+  if (stream && stream !== lookedAt) { lookedAt = stream; if (surelyInLid(stream) !== ownCamera) { ownCamera = !ownCamera; applySettings(); } void maybeInLid(stream).then(yes => { if (stream === lookedAt && yes !== inLid) { inLid = yes; applySettings(); } }); }
   const on = cameraEffects(camera.video?.srcObject as MediaStream | null).join(' and ');
   if (!on || EFFECTS_SAID.has(on)) return;
   EFFECTS_SAID.add(on); diag.event('camera-effects', { on });
@@ -176,9 +175,10 @@ function applySettings() {
   audio.setVolume(settings.value.masterVolume);
   if (audio.transport.bpm !== settings.value.bpm) audio.transport.bpm = settings.value.bpm;
 }
+const auto3d = createAuto3d(settings, () => (tracker === camera && camera.status.kind === 'running' ? openedCamera(camera.video) : ''));
 settings.subscribe(applySettings);
 addEventListener('resize', applySettings);
-addEventListener('jarvis:host', e => { panel = (e as CustomEvent<{ lid?: boolean } | null>).detail?.lid === true; applySettings(); });
+addEventListener('jarvis:host', e => { const d = (e as CustomEvent<HostInfo | null>).detail; panel = d?.lid === true; auto3d.screen(d?.inches, panel); applySettings(); });
 applySettings();
 setMode('workspace');
 addEventListener('pointerdown', () => { if (mode === 'music') void wakeAudio(); });

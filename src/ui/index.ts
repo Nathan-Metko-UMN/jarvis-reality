@@ -1,7 +1,6 @@
 import './style.css';
 import { INSTRUMENTS, type FrameContext, type ModeName, type Settings } from '../core/types';
 import { AirLayer } from './airdom';
-import { createCalibration3d, createOffer3d } from './calibrate3d';
 import { createCheck } from './check';
 import { createDock, pickInstrument } from './dock';
 import { h, setAttr, setClass, setText } from './dom';
@@ -43,7 +42,7 @@ export function createUI(deps: UIDeps): UI {
   const abort = new AbortController(), on = { signal: abort.signal };
   const capture = { left: false, right: false };
   let air: AirLayer | undefined; // created last: panels may report layout changes while being built
-  let view: View = 'start', helpOpen = false, calibOpen = false, calib3Open = false, checkOpen = false, perfOn = false;
+  let view: View = 'start', helpOpen = false, calibOpen = false, checkOpen = false, perfOn = false;
   let open: { panel: HTMLElement; opener: HTMLElement } | null = null;
 
   const toasts = createToasts();
@@ -76,7 +75,7 @@ export function createUI(deps: UIDeps): UI {
     recenter() {
       const r = deps.tracker.recenter();
       if (r === 'nobody') sh.toast('No face in view. Look at the camera and try again.', 'error');
-      else sh.toast(r === 'same' ? 'The view already follows where you really are. Press C if it looks wrong.' : 'The view is set for where you sit now.', r === 'same' ? undefined : 'success');
+      else sh.toast(r === 'same' ? 'The view already follows where you really are. If it looks wrong, change Camera view angle in the settings.' : 'The view is set for where you sit now.', r === 'same' ? undefined : 'success');
     },
     toggleHelp(v = !helpOpen) { sh.closePanel(); helpOpen = v; if (v) toasts.hush(); if (v) help.show(deps.getMode(), deps.tracker.status.kind === 'simulated'); layout(); },
     togglePanel(panel, opener) {
@@ -90,10 +89,6 @@ export function createUI(deps: UIDeps): UI {
       open = null; layout();
     },
     calibrate() { sh.closePanel(); calibOpen = true; layout(); calib.open(); },
-    calibrate3d() {
-      if (view !== 'hud') { sh.toast('Start the camera first, then open the 3D calibration from the settings.'); return; }
-      sh.closePanel(); helpOpen = false; calib3Open = true; toasts.hush(); offer.stop(); calib3.open(); layout();
-    },
     check() {
       if (view !== 'hud') { sh.toast('Start the camera first, then open the gesture check from the help.'); return; }
       sh.closePanel(); helpOpen = false; checkOpen = true; toasts.hush(); check.open(); layout();
@@ -114,7 +109,6 @@ export function createUI(deps: UIDeps): UI {
   const pill = createTransportBar(sh, () => sound.startGroove(), () => sh.togglePanel(sound.el, pill.sound));
   const pages = createPages(sh, () => topbar.toggleAr());
   const calib = createCalibration(sh, () => { calibOpen = false; layout(); });
-  const calib3 = createCalibration3d(sh, () => { calib3Open = false; layout(); }), offer = createOffer3d(sh);
   const check = createCheck(sh, meter, () => { checkOpen = false; layout(); });
   const start = createStart(sh, how => {
     deps.resume();
@@ -125,15 +119,15 @@ export function createUI(deps: UIDeps): UI {
   });
   const intro = createIntro(sh, m => { settings.set({ seenIntro: true }); view = 'hud'; sh.setMode(m); });
   const drop = h('div', { class: 'screen drop' }, h('div', { html: icon('file') }, h('h2', {}, 'Drop to load'), h('p', {}, 'Files or whole folders. GLB, GLTF, OBJ, STL, STEP, IGES')));
-  const base = h('div', { class: 'base', 'data-edge': 'bottom' }, sound.el, pill.el, hint.el, offer.el, models.empty);
+  const base = h('div', { class: 'base', 'data-edge': 'bottom' }, sound.el, pill.el, hint.el, models.empty);
   for (const el of [dock.el, loops.el, hint.el, pill.el]) el.classList.add('for-music');
   for (const el of [models.empty, models.list, models.tools]) el.classList.add('for-workspace');
   const hud = h('div', { class: 'hud' }, preview.el, topbar.el, dock.el, loops.el, models.list, models.tools, base, prefs.el);
-  app.prepend(hud, start.el, intro.el, help.el, calib.el, calib3.el, check.el, pages.el, perf, drop, picker);
+  app.prepend(hud, start.el, intro.el, help.el, calib.el, check.el, pages.el, perf, drop, picker);
   drop.hidden = perf.hidden = sound.el.hidden = prefs.el.hidden = true;
 
-  const scope = () => checkOpen ? check.el : calib3Open ? calib3.el : calibOpen ? calib.el : helpOpen ? help.el : view === 'start' ? start.el : view === 'intro' ? intro.el : hud;
-  const modal = () => checkOpen || calib3Open || calibOpen || helpOpen || view !== 'hud';
+  const scope = () => checkOpen ? check.el : calibOpen ? calib.el : helpOpen ? help.el : view === 'start' ? start.el : view === 'intro' ? intro.el : hud;
+  const modal = () => checkOpen || calibOpen || helpOpen || view !== 'hud';
   const layer = air = new AirLayer(app, scope, (x, y, p) => {
     // For the log: pinches that came close to a control without working it show what a tester could not press.
     if (p.phase === 'blocked' && p.nearest < innerHeight * 0.06) deps.log.event('ui-miss', { hand: p.side, px: Math.round(p.nearest) });
@@ -155,7 +149,7 @@ export function createUI(deps: UIDeps): UI {
     const mode = deps.getMode(), s = settings.value, inAr = s[arKey(mode)];
     app.dataset.mode = mode; app.dataset.view = view; setClass(app, 'ar', inAr);
     hud.hidden = modal(); start.el.hidden = view !== 'start'; intro.el.hidden = view !== 'intro';
-    help.el.hidden = !helpOpen; calib.el.hidden = !calibOpen; calib3.el.hidden = !calib3Open; check.el.hidden = !checkOpen;
+    help.el.hidden = !helpOpen; calib.el.hidden = !calibOpen; check.el.hidden = !checkOpen;
     setClass(hud, 'drawer-open', open?.panel === prefs.el);
     preview.el.hidden = inAr || !s.showCamera;
     if (preview.el.hidden || view !== 'hud') preview.pause();
@@ -176,7 +170,6 @@ export function createUI(deps: UIDeps): UI {
     const t = e.target as HTMLElement;
     const typing = !!t?.closest?.('input:not([type=file]),textarea,select,[contenteditable=true]');
     if (checkOpen && !typing && e.code === 'Space') { e.preventDefault(); if (!e.repeat) check.confirm(); return; }
-    if (calib3Open && !typing && calib3.key(e)) { e.preventDefault(); return; }
     if (calibOpen && !e.defaultPrevented && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); calib.nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
     const a = mapKey(e, { mode: deps.getMode(), typing, modal: modal() });
     if (!a) return;
@@ -189,8 +182,7 @@ export function createUI(deps: UIDeps): UI {
       case 'switchMode': sh.setMode(deps.getMode() === 'music' ? 'workspace' : 'music'); break;
       case 'recenter': sh.recenter(); break;
       case 'camera': topbar.toggleAr(); break;
-      case 'help': if (!checkOpen && !calib3Open) sh.toggleHelp(); break;
-      case 'calibrate3d': sh.calibrate3d(); break;
+      case 'help': if (!checkOpen) sh.toggleHelp(); break;
       case 'log': void sh.saveLog(); break;
       case 'perf': perfOn = !perfOn; perf.hidden = !perfOn; if (perfOn) showPerf(); break;
       case 'fullscreen': deps.toggleFullscreen(); break;
@@ -198,7 +190,7 @@ export function createUI(deps: UIDeps): UI {
       case 'undo': deps.workspace.undo(); break;
       case 'delete': deps.workspace.removeSelected(); break;
       case 'close':
-        if (checkOpen) check.stop(); else if (calib3Open) calib3.cancel(); else if (calibOpen) { calibOpen = false; layout(); } else if (helpOpen) sh.toggleHelp(false);
+        if (checkOpen) check.stop(); else if (calibOpen) { calibOpen = false; layout(); } else if (helpOpen) sh.toggleHelp(false);
         else if (view === 'intro') intro.skip(); else sh.closePanel();
         break;
       case 'confirm':
@@ -240,21 +232,19 @@ export function createUI(deps: UIDeps): UI {
       if (deps.getMode() !== shownMode) { shownMode = deps.getMode(); sh.closePanel(); layout(); fader.wake(); }
       if (view !== 'start' && st.kind === 'error') {
         if (checkOpen) check.stop();
-        if (calib3Open) calib3.cancel();
         sh.closePanel(); view = 'start'; helpOpen = calibOpen = false;
         deps.suspend(); start.show(); layout();
       }
       if (view === 'start') start.sync(st);
       else if (view === 'intro') intro.update(ctx);
       else if (checkOpen) check.update(ctx);
-      else if (calib3Open) calib3.update(ctx);
       else {
         topbar.update(ctx, st);
         if (shownMode === 'music') {
           dock.update(); hint.update(ctx); pill.update(ctx);
           if ((slow -= ctx.dt) <= 0) { slow = 1 / 30; loops.update(ctx.audio, audio.transport.running); if (!sound.el.hidden) sound.update(ctx); }
         }
-        offer.update(ctx.dt, st.kind === 'running' && shownMode === 'workspace' && ctx.view === 'room' && !open && !modal());
+        if (open?.panel === prefs.el) prefs.update();
         if (!preview.el.hidden) preview.update(ctx);
         fader.update(ctx);
       }

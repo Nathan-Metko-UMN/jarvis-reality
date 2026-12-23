@@ -241,15 +241,6 @@
   {
    "name": "Camera picture on or off (V)",
    "kind": "button",
-   "x": 969,
-   "y": 21,
-   "w": 59,
-   "h": 49,
-   "edge": "top"
-  },
-  {
-   "name": "Recenter the view on where you sit now (R)",
-   "kind": "button",
    "x": 1034,
    "y": 21,
    "w": 59,
@@ -257,7 +248,7 @@
    "edge": "top"
   },
   {
-   "name": "3D calibration: fit the view to you (C)",
+   "name": "I sit here now (R)",
    "kind": "button",
    "x": 1100,
    "y": 21,

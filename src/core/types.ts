@@ -152,10 +152,12 @@ export interface ScreenInfo {
   width: number; height: number; pxWidth: number; pxHeight: number;
   /** Where the camera is, from the middle of the picture: the top edge of the display unless told otherwise. */
   cameraX?: number; cameraY?: number;
-  /** Height of the whole display. */
-  display?: number;
+  /** Height and width of the whole display. */
+  display?: number; displayWidth?: number;
   /** It is the screen of a laptop, and the camera is the one in its lid: it looks straight out of the screen. */
   lid?: boolean;
+  /** The camera is certainly not on this screen: it is the one of the laptop, and the window is on a monitor. */
+  elsewhere?: boolean;
 }
 
 export interface Settings {
@@ -176,7 +178,7 @@ export interface Settings {
   quality: 'auto' | 'low' | 'medium' | 'high';
   /** The camera (or its driver) already delivers a mirrored picture: everything sideways would be the wrong way round. */
   cameraMirrored: boolean;
-  /** Reverse the head-tracked 3D effect sideways. Set by the 3D calibration when the user says so. */
+  /** Reverse the head-tracked 3D effect sideways. */
   headFlip: boolean;
   showCamera: boolean;
   masterVolume: number;
@@ -196,12 +198,16 @@ export interface Settings {
   micId: string;
   /** Big open-handed swipes change the page. */
   swipes: boolean;
-  /** Real scale: the depth effect uses the measured distance of the eyes and is exactly as strong as through a window.
-   *  Set by the 3D calibration, which also fits screenInches and cameraFov. */
-  scaleLocked: boolean;
-  /** The camera it was measured with (core/scaleLock.ts); '' = not known. */
+  /** The app sets the 3D view up by itself (core/auto3d.ts): screenInches as Windows knows it, and parallax 1. */
+  auto3d: boolean;
+  /** screenInches is what Windows says about the screen the window is on, not a guess or set by hand. */
+  sizeKnown: boolean;
+  /** The camera that cameraFov belongs to; '' = not known. */
   scaleCamera: string;
-  /** Draw the room as if the user sat exactly in front of the middle, for a camera that is not on top of this screen. */
+  /** View angles of the other cameras, by id, where they are not the usual one. */
+  cameraAngles: Readonly<Record<string, number>>;
+  /** Draw the room as if the user sat exactly in front of the middle, for a camera that is not on top of this screen. The head
+   *  tracker does so by itself when they sit so far beside the camera that it cannot be there. */
   centred: boolean;
   /** Which eye the room is drawn for: the point between both, or the one that is open. */
   eyes: 'both' | 'left' | 'right';

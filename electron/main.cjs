@@ -3,6 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { existsSync, mkdirSync } = require('node:fs');
 const fs = require('node:fs/promises');
+const { readKnown, sizeOf } = require('./screenSize.cjs');
 
 // JARVIS_DIST lets tests run another build; ignored in the packaged app.
 const ROOT = path.resolve((!app.isPackaged && process.env.JARVIS_DIST) || path.join(__dirname, '..', 'dist'));
@@ -54,11 +55,17 @@ const ask = (win, code, ms) => Promise.race([win.webContents.executeJavaScript(c
 
 /** Facts for the test log that a page cannot find out by itself. */
 let lastExit;
-const hostInfo = win => {
+/** Read again when a monitor comes or goes. */
+let sizes;
+const hostInfo = async win => {
+  const known = await (sizes ??= readKnown()); if (!known.length) sizes = undefined; // another try next time
   const d = screen.getDisplayMatching(win.getBounds());
-  return { lid: d.internal === true, hz: Math.round(d.displayFrequency), ratio: d.scaleFactor, processor: os.cpus()[0]?.model.trim(), memoryGB: Math.round(os.totalmem() / 2 ** 30),
+  return { lid: d.internal === true, inches: sizeOf(d, known), hz: Math.round(d.displayFrequency), ratio: d.scaleFactor, processor: os.cpus()[0]?.model.trim(), memoryGB: Math.round(os.totalmem() / 2 ** 30),
     battery: powerMonitor.isOnBatteryPower(), windows: os.release(), electron: process.versions.electron, lastExit };
 };
+
+/** The size of the screen comes from another program; by then the window may be closed, which hostInfo does not survive. */
+const tellHost = async win => { if (win.isDestroyed()) return; const info = await hostInfo(win).catch(() => null); if (info) tell(win, 'host', info); };
 
 // ───────── saving without a dialog
 const saving = new Set();
@@ -120,19 +127,20 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) e.preventDefault(); });
   win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') { lastExit = d.reason; win.reload(); } });
-  win.webContents.on('did-finish-load', () => tell(win, 'host', hostInfo(win)));
-  for (const e of ['on-battery', 'on-ac', 'resume']) powerMonitor.on(e, () => { if (!win.isDestroyed()) tell(win, 'host', hostInfo(win)); });
+  win.webContents.on('did-finish-load', () => void tellHost(win));
+  for (const e of ['on-battery', 'on-ac', 'resume']) powerMonitor.on(e, () => void tellHost(win));
   // 'moved' comes only after dragging with the mouse; Windows also moves windows itself, as when a monitor is unplugged.
   let display, later;
   const moved = () => { clearTimeout(later); later = setTimeout(() => {
     if (win.isDestroyed()) return;
-    const d = screen.getDisplayMatching(win.getBounds()), now = `${d.id} ${d.internal} ${d.scaleFactor}`;
-    if (now !== display) { display = now; tell(win, 'host', hostInfo(win)); }
+    const d = screen.getDisplayMatching(win.getBounds()), now = `${d.id} ${d.internal} ${d.scaleFactor} ${d.size.width} ${d.size.height}`;
+    if (now !== display) { display = now; void tellHost(win); }
   }, 200); };
   for (const e of ['move', 'resize', 'maximize', 'unmaximize']) win.on(e, moved);
   const changes = ['display-added', 'display-removed', 'display-metrics-changed'];
-  for (const e of changes) screen.on(e, moved);
-  win.on('closed', () => { clearTimeout(later); for (const e of changes) screen.off(e, moved); });
+  const plugged = () => { sizes = undefined; moved(); };
+  for (const e of changes) screen.on(e, plugged);
+  win.on('closed', () => { clearTimeout(later); for (const e of changes) screen.off(e, plugged); });
   // The page cannot notice being minimised: background throttling is off, so it stays "visible".
   for (const e of ['minimize', 'hide']) win.on(e, () => tell(win, 'hidden'));
   for (const e of ['restore', 'show']) win.on(e, () => tell(win, 'shown'));

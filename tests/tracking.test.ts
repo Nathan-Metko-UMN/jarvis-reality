@@ -718,6 +718,6 @@ describe('where the picture is on the display', () => {
   it('a head effect that was turned around in an earlier version starts the right way round', () => {
     const store = (v: object) => ({ getItem: () => JSON.stringify(v), setItem: () => {} });
     expect(createSettings(store({ cameraMirrored: false, headFlip: true })).value.headFlip).toBe(false);
-    expect(createSettings(store({ cameraMirrored: false, headFlip: true, centred: false })).value.headFlip).toBe(true);
+    expect(createSettings(store({ cameraMirrored: false, headFlip: true, auto3d: true })).value.headFlip).toBe(true);
   });
 });

@@ -15,15 +15,15 @@ Download the latest `Jarvis-Reality-…-portable.exe` from [Releases](../../rele
 The app is not code-signed, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
 It needs Windows 10 or 11 (64-bit) and a webcam. No webcam? Choose **Use mouse instead**.
 
-Tips: sit about 60 cm from the screen with your face and hands in view and light in front of you. Press **C** for the 3D
-calibration, about a minute: it measures your screen with a bank card, asks you to move left, right, closer and back, takes your
-real distance from the screen, and can then lock the real scale, so that the screen looks like a window into a real room.
+Tips: sit about 60 cm from the screen with your face and hands in view and light in front of you. The 3D view sets itself up:
+Windows knows how big the screen is, and the camera sees where you sit. Settings → **Set up by itself** turns that off, if you
+want to change the size or the strength by hand. Only how wide your camera sees has to be assumed (Settings → **Camera view angle**).
 
 Swing an open hand quickly to one side to change pages: Workspace to Music, then from instrument to instrument. Both hands jump
 between Music and Workspace, and one hand up switches the camera picture in Workspace. Settings → **Big swipes** turns this off.
 
-**The room looks most real** in full screen (F11), with one eye closed: two eyes can tell that a screen is flat, one cannot. The camera
-has to sit on top of the screen you look at; if it stands elsewhere, turn on Settings → **The camera is not on this screen**. On newer
+**The room looks most real** in full screen (F11), with one eye closed: two eyes can tell that a screen is flat, one cannot. A camera
+far to the side, as on a laptop next to the monitor, is noticed; for one that is only a little off, turn on Settings → **The camera is not on this screen**. On newer
 laptops, turn off *Automatic framing* and *Eye contact* for the camera in the Windows settings if the app says it could not do that itself.
 
 **R** takes where you sit now as your seat (only needed when the camera is on a monitor or not on this screen), **P** shows the speed and **H** shows all gestures.

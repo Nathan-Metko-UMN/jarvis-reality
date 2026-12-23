@@ -78,7 +78,8 @@ it('a saved log can be replayed as a test', async () => {
   let start = 0; await app.run((function* () { yield* raise(app, h); start = now(); yield h.pinch() + 1.6; })());
   const tasks = [{ id: 'pinch-hold', prompt: 'Pinch and hold', start, end: now(), result: 'missed' as const }];
   app.end();
-  const text = await writeLog(['x'], { settings: { ...DEFAULT_SETTINGS }, screen: { display: '2880x1800', ratio: 2, window: '1440x820' } }, { columns: [], seconds: [], events: [], tasks }, [w.bytes()]);
+  const { cameraAngles: _, ...plain } = DEFAULT_SETTINGS;
+  const text = await writeLog(['x'], { settings: plain, screen: { display: '2880x1800', ratio: 2, window: '1440x820' } }, { columns: [], seconds: [], events: [], tasks }, [w.bytes()]);
   const r = judge(await readLog(text), 'x');
   expect(r.tasks).toHaveLength(1); expect(r.tasks[0].now).toBe(true); expect(r.tasks[0].pinches).toBe(1); expect(r.rate).toBeGreaterThan(40);
 });

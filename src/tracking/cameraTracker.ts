@@ -31,7 +31,7 @@ interface Lane { worker: Worker | null; ready: Promise<void> | null; inFlight: b
 
 export interface CameraTracker extends Tracker {
   readonly diagnostics: Readonly<TrackerDiagnostics>;
-  /** Live: the head as measured, how late the picture follows it, and how much of the effect is shown. For the 3D calibration. */
+  /** Live: the head as measured, how late the picture follows it, and how much of the effect is shown. For the settings and the log. */
   readonly head: Readonly<HeadReading>;
   /** Live, reused object: how tracking is doing, for World.setLoad. */
   load(): Readonly<TrackingLoad>;
@@ -207,9 +207,9 @@ export function createTracker(): CameraTracker {
     fresh = freshBody = false;
   }
 
+  let lastDevice = '';
   async function start(deviceId?: string) {
     const mine = ++session;
-    if ((deviceId || undefined) !== wantedDevice) core.head.forgetOrigin();
     wantedDevice = deviceId || undefined;
     closeCamera();
     core.clear();
@@ -222,6 +222,9 @@ export function createTracker(): CameraTracker {
       opened = await openCamera(wantedDevice);
       if (mine !== session) return stopStream(opened);
       stream = opened;
+      // Another camera looks from another place. It can be another one without anybody asking for it, when one is unplugged.
+      const id = opened.getVideoTracks()[0]?.getSettings?.().deviceId ?? '';
+      if (id !== lastDevice) { core.head.forgetOrigin(); lastDevice = id; }
       const v = document.createElement('video');
       v.muted = true; v.playsInline = true; v.autoplay = true;
       v.srcObject = stream;

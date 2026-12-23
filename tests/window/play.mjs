@@ -1,5 +1,5 @@
 // Plays the filmed head to the real app and writes down from where it draws the room.
-// node tests/window/play.mjs <name> [fresh|set] [built folder] [best|weak] [lid|desk]     weak = the integrated graphics chip. fresh = as downloaded, set = after a perfect calibration
+// node tests/window/play.mjs <name> [fresh|set] [built folder] [best|weak] [lid|desk]     weak = the integrated graphics chip. fresh = as downloaded, set = with the true view angle of the camera as well
 // lid = the camera in a laptop, desk = a camera on a monitor, whose tilt the app has to guess. Only a full-screen window is measured, at a laptop's size.
 import { _electron } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
@@ -24,8 +24,8 @@ try {
   await page.waitForFunction(() => window.__jarvis, null, { timeout: 30000 });
   await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width: L.px[0], height: L.px[1], screenWidth: L.px[0], screenHeight: L.px[1], deviceScaleFactor: 1, mobile: false });
   // The app asks Windows whether this is the screen of a laptop, and asks again whenever the window moves.
-  await app.evaluate(({ screen, BrowserWindow }, lid) => { const real = screen.getDisplayMatching.bind(screen); let id = 0; screen.getDisplayMatching = b => ({ ...real(b), id: ++id, internal: lid }); BrowserWindow.getAllWindows()[0].emit('move'); }, where === 'lid');
-  await page.evaluate(([how, L, lid]) => { __jarvis.settings.set({ seenIntro: true, ...(how === 'set' ? { screenInches: L.inches, cameraFov: L.fov } : {}) }); dispatchEvent(new CustomEvent('jarvis:host', { detail: { lid } })); dispatchEvent(new Event('resize')); }, [how, L, where === 'lid']);
+  await app.evaluate(({ screen, BrowserWindow }, lid) => { const real = screen.getDisplayMatching.bind(screen); let id = 0; screen.getDisplayMatching = b => ({ ...real(b), id: ++id, internal: lid, label: 'the laptop of the film', size: { width: 1, height: 1 } }); BrowserWindow.getAllWindows()[0].emit('move'); }, where === 'lid');
+  await page.evaluate(([how, L, lid]) => { __jarvis.settings.set({ seenIntro: true, ...(how === 'set' ? { screenInches: L.inches, cameraFov: L.fov } : {}) }); dispatchEvent(new CustomEvent('jarvis:host', { detail: { lid, inches: L.inches } })); dispatchEvent(new Event('resize')); }, [how, L, where === 'lid']);
   await page.getByText('Start camera').click(); await page.waitForFunction(() => __jarvis.camera.status.kind === 'running', null, { timeout: 60000 });
   // The clip begins when the camera opens, and loading the models takes longer than its quiet start: begin again with everything loaded.
   await page.waitForTimeout(2000); await page.evaluate(async () => { __jarvis.camera.stop(); await new Promise(r => setTimeout(r, 500)); await __jarvis.camera.start(); });
@@ -47,7 +47,7 @@ try {
   const quiet = film.parts[0].to - 90;
   if ((await now()) > quiet) while ((await now()) > quiet) await page.waitForTimeout(200);
   await page.waitForTimeout(1500);
-  if (how === 'set') { await page.keyboard.press('r'); await page.evaluate(() => __jarvis.settings.set({ scaleLocked: true })); }
+  if (how === 'set') { await page.keyboard.press('r'); }
   await page.evaluate(() => { __rows.length = 0; });
   while ((await now()) < last - 5) await page.waitForTimeout(400);
   const rows = await page.evaluate(() => __rows), info = await page.evaluate(() => ({ gpu: __jarvis.world.diagnostics.gpu, status: __jarvis.camera.status }));
