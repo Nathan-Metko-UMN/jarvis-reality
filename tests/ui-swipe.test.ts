@@ -38,4 +38,19 @@ describe('big swipes', () => {
     expect(play({ right: x(move(-0.2, 0.2, 1, 0.3)) }, { change: (h) => { (h.right.pinch[0] as { down: boolean }).down = true; } })).toEqual([]);
     expect(play({ right: x(move(-0.2, 0.2, 1, 0.3)) }, { change: (h) => { (h.right as { openness: number }).openness = 0.2; } })).toEqual([]);
   });
+  // A hand that is taken down leaves the picture on its way, faster than a hand at rest.
+  const lowered = (at: number, out = 0, took = 0.5): Way => t => { const y = move(0, -0.45, at, took)(t); return y < -0.2 ? null : [-0.1 - move(0, out, at, took)(t), y]; };
+  const again = (dir: 1 | -1, times: number[]) => x(t => times.reduce((s, at) => s + move(0, 0.36 * dir, at, 0.3)(t) - move(0, 0.36 * dir, at + 0.7, 0.8)(t), -0.18 * dir));
+  it('goes on after the other hand was taken down, in both directions', () => {
+    for (const rate of [30, 12]) for (const out of [0, 0.2, 0.3]) for (const dir of [1, -1] as const)
+      expect(play({ left: lowered(0.3, out), right: again(dir, [2.5, 4.5, 6.5, 8.5]) }, { rate, seconds: 10 }).map(s => [s.what, s.dir])).toEqual(Array(4).fill(['side', dir]));
+  });
+  it('is no swipe of both hands when the other one was just taken down', () => {
+    for (const before of [0.1, 0.3, 0.6]) expect(play({ left: lowered(1.5 - before - 0.5), right: x(move(0.18, -0.2, 1.5, 0.3)) }).filter(s => s.what === 'both')).toEqual([]);
+  });
+  it('does not take the way back from a button for a swipe', () => {
+    const s = new Swipes(), hands = { left: hand(), right: hand() }, out: Swipe[] = [], at = (t: number) => move(0.18, -0.2, 1, 0.3)(t) + move(0, 0.38, 2.4, 0.5)(t);
+    for (let i = 0; i < 240; i++) { const t = i / 60; if (i % 2 === 0) { hands.right.present = true; Object.assign(hands.right.seen, { at: t * 1000, x: at(t), y: 0 }); } const r = s.update(hands, 1 / 60, false, { left: false, right: at(t) < -0.12 }); if (r) out.push(r); }
+    expect(out).toEqual([]);
+  });
 });

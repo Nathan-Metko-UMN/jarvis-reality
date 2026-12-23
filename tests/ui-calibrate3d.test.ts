@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { guardScale } from '../src/core/scaleLock';
+import { createSettings, DEFAULT_SETTINGS } from '../src/core/settings';
+import { SCREEN } from './rig/app';
 import { follow } from './rig/head';
-import { FOV } from './rig/sensor';
+import { Rng } from './rig/rng';
+import { CH, CW, face, FOV } from './rig/sensor';
 import { effectiveEye } from '../src/core/projection';
 import { DEPTH_LEAN, DepthMove, fovFor, HeadMove, judge, MOVE_LIMIT, STILL_FOR, Stillness, type Move, type Way } from '../src/ui/headTrial';
 
@@ -80,5 +84,20 @@ describe('real scale', () => {
   });
   it('leaves the drawn eye as it is at a strength of 1', () => {
     const e = effectiveEye({ x: 1, y: -0.5, z: 4.4 }, 1); expect([e.x, e.y, e.z]).toEqual([1, -0.5, 4.4]);
+  });
+  it('keeps straight on where it is when the screen size or the mirroring is corrected', () => {
+    const { core } = follow(() => [0.05, 0, 0], 4, 30, 30), { eye } = core.head.state, base = { ...DEFAULT_SETTINGS, cameraFov: FOV }; core.head.recenter();
+    let now = 6500; const rng = new Rng(3);
+    const sit = () => { for (let i = 0; i < 90; i++) { now += 1000 / 60; if (i % 2 === 0) core.pushFace(face(0.05, 0.12, 0.6, rng, 0), CW, CH, now); core.update(1 / 60, now); } };
+    sit(); expect(Math.abs(eye.x)).toBeLessThan(0.1);
+    core.configure(base, { ...SCREEN, width: SCREEN.width * 1.8, height: SCREEN.height * 1.8 }); sit(); expect(Math.hypot(eye.x, eye.y)).toBeLessThan(0.15);
+    core.configure({ ...base, cameraMirrored: true }, SCREEN); sit(); expect(Math.hypot(eye.x, eye.y)).toBeLessThan(0.15);
+  });
+  it('belongs to one camera', () => {
+    const s = createSettings(null), said: string[] = []; let id = ''; const check = guardScale(s, () => id, t => said.push(t));
+    id = 'a'; s.set({ scaleLocked: true, cameraFov: 58 }); expect(s.value.scaleCamera).toBe('a'); check(); expect(s.value.scaleLocked).toBe(true);
+    s.set({ cameraId: 'a' }); check(); expect(said).toEqual([]);
+    id = ''; check(); id = 'b'; check(); expect(s.value).toMatchObject({ scaleLocked: false, scaleCamera: '', cameraFov: 70 }); expect(said).toHaveLength(1);
+    id = ''; s.set({ scaleLocked: true }); id = 'b'; check(); expect(s.value).toMatchObject({ scaleLocked: true, scaleCamera: 'b' });
   });
 });

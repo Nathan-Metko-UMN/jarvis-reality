@@ -185,6 +185,8 @@ export interface Settings {
   /** Real scale: the depth effect uses the measured distance of the eyes and is exactly as strong as through a window.
    *  Set by the 3D calibration, which also fits screenInches and cameraFov. */
   scaleLocked: boolean;
+  /** The camera it was measured with (core/scaleLock.ts); '' = not known. */
+  scaleCamera: string;
   seenIntro: boolean;
 }
 

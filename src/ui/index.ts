@@ -173,7 +173,7 @@ export function createUI(deps: UIDeps): UI {
     const typing = !!t?.closest?.('input:not([type=file]),textarea,select,[contenteditable=true]');
     if (checkOpen && !typing && e.code === 'Space') { e.preventDefault(); if (!e.repeat) check.confirm(); return; }
     if (calib3Open && !typing && calib3.key(e)) { e.preventDefault(); return; }
-    if (calibOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); calib.nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
+    if (calibOpen && !e.defaultPrevented && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); calib.nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
     const a = mapKey(e, { mode: deps.getMode(), typing, modal: modal() });
     if (!a) return;
     if (a.do !== 'close') e.preventDefault();

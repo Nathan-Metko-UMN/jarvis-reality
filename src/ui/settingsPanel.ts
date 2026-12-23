@@ -1,3 +1,4 @@
+import { openedCamera } from '../core/scaleLock';
 import { DEFAULT_SETTINGS } from '../core/settings';
 import type { Settings } from '../core/types';
 import { clamp } from '../core/math';
@@ -34,11 +35,9 @@ export function createSettingsPanel(sh: Shell) {
   const quality = segmented('Quality', [{ value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }] as const, v => settings.set({ quality: v }));
   const cams = deviceList({
     icon: 'camera', none: 'No camera found.', fallback: 'Camera',
-    list: () => tracker.listCameras(), current: () => settings.value.cameraId, changed: () => sh.layoutChanged(),
+    list: () => tracker.listCameras(), current: () => openedCamera(tracker.video) || settings.value.cameraId, changed: () => sh.layoutChanged(),
     pick(id) {
-      const other = id !== settings.value.cameraId && settings.value.scaleLocked; // it was measured with the old one
-      settings.set({ cameraId: id, ...(other ? { scaleLocked: false } : {}) });
-      if (other) sh.toast('Another camera sees distances differently, so the real scale is unlocked. Press C to set it up again.');
+      settings.set({ cameraId: id });
       void sh.deps.startCamera(id).catch(() => { /* the start screen shows the reason */ }); },
   });
   const mics = createMicList(sh);

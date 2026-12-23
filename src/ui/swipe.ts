@@ -37,7 +37,7 @@ const NONE: Stroke = { d: 0, across: 0, seconds: 0, open: false, from: 0 };
 class Track {
   readonly samples: Sample[] = [];
   /** seconds since the fingers last held something */
-  free = 9; private depth = 0;
+  free = 9; private depth = 0; private unseen = 0;
   /** when it last moved more than a little, on the clock given to push() */
   lastMove = -9;
   clear() { this.samples.length = 0; }
@@ -45,7 +45,10 @@ class Track {
   push(h: HandState, dt: number, now: number): boolean {
     const a = this.samples, t = h.seen.at / 1000, last = a.length ? a[a.length - 1].t : -9;
     if (h.present) this.free = h.pinch[0].down || h.pinch[1].down || h.gesture === 'fist' ? 0 : this.free + dt; else this.free += dt;
-    if (h.seen.at < 0 || t === last) return false;
+    if (h.seen.at < 0) return false;
+    // Of a hand that is gone only the last place counts, not how it left.
+    if (t === last) { if ((this.unseen += dt) > LOST) a.splice(0, a.length - 1); return false; }
+    this.unseen = 0;
     if (t < last || t - last > LOST) this.clear();
     const gap = Math.min(0.2, t - last), z = this.depth = a.length ? this.depth + (h.seen.distance - this.depth) * damp(3, gap) : h.seen.distance, k = z / h.seen.distance;
     a.push({ t, x: h.seen.x * k, y: h.seen.y * k, open: h.openness > 0.5 && this.free > 0, edge: Math.max(Math.abs(h.seen.x), Math.abs(h.seen.y) * 1.7) / h.seen.distance });
@@ -151,12 +154,12 @@ export class Swipes {
     }
     if (this.pending && over[this.pending.swipe.hand]) {
       // It came to rest on a button: that was no swipe. A swipe that ends there goes away again soon.
-      if (this.t > this.pending.drop) { this.pending = null; left.clear(); right.clear(); }
+      if (this.t > this.pending.drop) { this.fired = this.t; this.firedDir = this.pending.swipe.dir; this.pending = null; left.clear(); right.clear(); }
     } else if (this.pending && this.t > this.pending.until) {
       const { swipe } = this.pending, one = this.tracks[swipe.hand], rest = this.tracks[swipe.hand === 'left' ? 'right' : 'left'];
       // It vanished as the first one set off and has not come back: gone the same way, out of the picture.
       const lost = one.last - rest.last;
-      return this.fire(lost > swipe.seconds * 0.6 + 0.1 && lost < 1 ? { ...swipe, what: 'both' } : swipe);
+      return this.fire(lost > swipe.seconds * 0.6 + 0.1 && lost < 1 && Math.abs(rest.stroke('y', 0.25).d) < 0.07 ? { ...swipe, what: 'both' } : swipe);
     }
     return null;
   }

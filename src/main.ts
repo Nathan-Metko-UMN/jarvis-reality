@@ -1,6 +1,7 @@
 import { createPacer } from './core/pacer';
 import { saveFile, unsavedTakes } from './core/save';
 import { createSettings, screenInfo } from './core/settings';
+import { guardScale, openedCamera } from './core/scaleLock';
 import type { FrameContext, Mode, ModeName, ScreenInfo, Settings, Tracker, ViewName } from './core/types';
 import { createDiag, type Part } from './diag';
 import { describeMachine } from './diag/machine';
@@ -141,6 +142,9 @@ const ui = createUI({
   quit: () => window.close(), version: __APP_VERSION__, suspend, resume, log: diag, pictureFps: () => drawnFps,
   head: () => (tracker === camera ? camera.head : sim.head),
 });
+
+const checkScale = guardScale(settings, () => (tracker === camera && camera.status.kind === 'running' ? openedCamera(camera.video) : ''), text => ui.toast(text));
+camera.onStatus(s => { if (s.kind === 'running') checkScale(); });
 
 function applySettings() {
   info = measure();

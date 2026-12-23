@@ -133,6 +133,14 @@ export class HeadChannel {
     const f = flip ? -1 : 1;
     if (f !== this.flip) { this.flip = f; if (!this.direct) this.rejoin = 0; }
   }
+  /** The same head in other coordinates: `up` higher, and with left and right swapped when `turned`. */
+  reframe(up: number, turned: boolean) {
+    if (this.direct) return;
+    const k = turned ? -1 : 1, { origin: o, raw, xy } = this, a = this.reading.absolute;
+    if (o) { o.x *= k; o.y += up; }
+    raw[0] *= k; raw[1] += up; a.x *= k; a.y += up; xy.x[0] *= k; xy.x[1] += up; xy.v[0] *= k;
+    this.gate.reset(); this.rejoin = 0;
+  }
   reset() { this.lastT = -1; this.since = Infinity; this.seen = false; this.every = this.age = 0; this.late = false; this.geometry.reset(); }
 
   pushFace(f: RawFace | null, width: number, height: number, fov: number, screen: ScreenInfo, t: number) {

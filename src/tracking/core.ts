@@ -54,6 +54,9 @@ export class TrackingCore {
   }
 
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
+    // Heights count from the middle of the picture, and a mirrored camera turns sideways around: the straight-on place goes along.
+    const up = (screen.height - this.screen.height) / 2, turned = s.cameraMirrored !== this.settings.cameraMirrored;
+    if (up || turned) this.head.reframe(up, turned);
     this.settings = s;
     this.screen = screen;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);

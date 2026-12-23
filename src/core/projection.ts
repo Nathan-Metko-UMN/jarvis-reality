@@ -13,7 +13,7 @@ export const HAND_Z_MAX = 1.5;
 export function effectiveEye(eye: Vec3, parallax: number, out: Vec3 = { x: 0, y: 0, z: 0 }): Vec3 {
   out.x = clamp(eye.x * parallax, -8, 8);
   out.y = clamp(eye.y * parallax, -6, 6);
-  out.z = clamp(NEUTRAL_EYE.z + (eye.z - NEUTRAL_EYE.z) * Math.min(1, parallax), 2.8, 14);
+  out.z = clamp(NEUTRAL_EYE.z + (eye.z - NEUTRAL_EYE.z) * Math.min(1, parallax), 2.8, 18); // as far as a face is measured
   return out;
 }
 /** World point -> normalised screen position (0..1, origin top-left), seen from `eye`. */

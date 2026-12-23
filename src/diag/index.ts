@@ -99,7 +99,7 @@ export function createDiag(deps: DiagDeps): Diag {
   settings.subscribe((s, changed) => {
     for (const k of Object.keys(changed) as (keyof Settings)[]) {
       if (s[k] === known[k]) continue;
-      const id = k === 'cameraId' || k === 'micId', show = (v: Settings[keyof Settings]) => (id ? (v ? 'chosen' : 'default') : v) as string | number | boolean;
+      const id = k === 'cameraId' || k === 'micId' || k === 'scaleCamera', show = (v: Settings[keyof Settings]) => (id ? (v ? 'chosen' : 'default') : v) as string | number | boolean;
       const now = clock();
       if (lastSetting?.key === k && now - lastSetting.t < 1000) { lastSetting.to = show(s[k]); lastSetting.t = round(now); }
       else lastSetting = event('setting', { key: k, from: show(known[k]), to: show(s[k]) });
@@ -143,7 +143,7 @@ export function createDiag(deps: DiagDeps): Diag {
 
   // ───────── files
   const header = (extra: Flat = {}): LogHeader => {
-    const { cameraId, micId, ...rest } = settings.value, d = deps.describe();
+    const { cameraId, micId, scaleCamera: _, ...rest } = settings.value, d = deps.describe();
     return { ...d, app: { version: deps.version, saved: new Date().toISOString(), now: round(clock()), ...d.app as Flat, ...extra },
       settings: { ...rest, camera: cameraId ? 'chosen' : 'default', microphone: micId ? 'chosen' : 'default' } };
   };

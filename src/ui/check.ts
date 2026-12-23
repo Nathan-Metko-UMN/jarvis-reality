@@ -11,6 +11,7 @@ import type { Shell } from './shell';
 const L = 'left' as const;
 const box = (x: number, y: number, r: number) => `<path class="obj" d="M${x - r} ${y - r}h${2 * r}v${2 * r}h${-2 * r}zM${x - r} ${y - r}l${r * .5} ${-r * .5}h${2 * r}l${-r * .5} ${r * .5}M${x + r} ${y + r}l${r * .5} ${-r * .5}v${-2 * r}"/>`;
 const PICTURE: Record<string, string> = {
+  'big-swipe': PICTURES.swipeSide, 'big-both': PICTURES.swipeBoth,
   'open-both': diagram(hand('spread', { x: 58, y: 58, scale: .8, side: L }) + hand('spread', { x: 142, y: 58, scale: .8 }), 'Two open hands'),
   'pinch-hold': diagram(hand('pinch', { x: 100, y: 60, scale: .9 }), 'Thumb and index finger touch'),
   'let-go': diagram(hand('pinch', { x: 54, y: 60, scale: .72, dim: true }) + arrow('M88 58H112') + hand('spread', { x: 150, y: 60, scale: .72 }), 'Open the fingers'),

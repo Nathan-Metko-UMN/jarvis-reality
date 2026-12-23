@@ -30,7 +30,7 @@ export function createCalibration3d(sh: Shell, close: () => void) {
   const ask = h('div', { class: 'calib3-ask' }, title, text, card.el, far, ring, live, h('div', { class: 'row' }, ok, skip, button({ label: 'Cancel (Esc)', class: 'small ghost', onclick: () => cancel() })));
 
   const question = h('h2'), how = h('p'), notes = h('ul', { class: 'calib3-notes' });
-  const strength = slider({ label: 'Strength', min: 0, max: 2, step: 0.05, value: 1, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), onInput: v => { sh.live({ parallax: v }); offerLock(); } });
+  const strength = slider({ label: 'Strength', min: 0, max: 2, step: 0.05, value: 1, format: v => (v ? `${v.toFixed(2)}x` : 'Off'), onInput: v => { if (!before) return; sh.live({ parallax: v }); offerLock(); } });
   const done = button({ label: 'Save (Enter)', class: 'primary big', onclick: () => finish() });
   const wrong = button({ label: 'It moves the wrong way (W)', class: 'big', onclick: () => flip() });
   const look = h('div', { class: 'calib3-look panel' }, question, how, notes,
@@ -54,7 +54,7 @@ export function createCalibration3d(sh: Shell, close: () => void) {
     setVar(ring, '--p', 0); setText(live, ' ');
     card.el.hidden = s !== 'card'; far.hidden = s !== 'distance'; ring.hidden = s === 'card' || s === 'distance'; ok.hidden = !ring.hidden;
     if (s === 'card') { card.open(); say('First, the size of your screen', CARD_HOW, ''); }
-    if (s === 'distance') { ratio = 1; say('Sit normally again. How far are your eyes from the screen?', 'Measure straight from your eyes to the screen, then correct the number with the left and right arrow keys. It follows your head, so you can move while you do it.', ''); }
+    if (s === 'distance') { ratio = 1; say('Sit normally again. How far are your eyes from the camera?', 'Measure straight from your eyes to the camera, which should sit on the screen you look at. Then correct the number with the left and right arrow keys. It follows your head, so you can move while you do it.', ''); }
     if (s === 'sit') { still = new Stillness(); if (moves.length) say('Back to the middle', 'Sit how you normally sit and look at the middle of the screen.', ''); else say('Sit how you normally sit and look at the middle of the screen', 'Keep still until the ring is full.', ''); }
     if (s === 'window') { ask3(); show(); }
     sh.layoutChanged();
@@ -157,12 +157,14 @@ export function createCalibration3d(sh: Shell, close: () => void) {
     if (!before) return;
     const { mode, s } = before; before = null;
     settings.set(all ? s : { arWorkspace: s.arWorkspace });
+    if (all) sh.live({ parallax: s.parallax }); // replaces a last move of the slider that is still on its way
     if (deps.getMode() !== mode) sh.setMode(mode);
   }
   function finish() {
     if (step !== 'window') return;
     const { parallax, headFlip, cameraMirrored } = settings.value, lock = offerLock(), locked = lock || (!measured && settings.value.scaleLocked && strength.value === 1);
     log.event('calib3d-done', { parallax: strength.value, headFlip, cameraMirrored, flips, locked, late: Math.round(late) });
+    if (parallax !== strength.value) sh.live({ parallax: strength.value });
     if (parallax !== strength.value || settings.value.scaleLocked !== locked) settings.set({ parallax: strength.value, scaleLocked: locked }); // its last move may still be on its way
     restore(false); close();
     sh.toast(lock ? 'Real scale is locked. You can unlock it in the settings.' : 'The 3D view is set up. You can repeat it in the settings at any time.', 'success');
@@ -185,6 +187,7 @@ export function createCalibration3d(sh: Shell, close: () => void) {
     key(e: KeyboardEvent): boolean {
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
       const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      if (d && e.defaultPrevented) return true; // the slider or the card has the focus and has done it
       if (step === 'window' && d) { const v = Math.min(2, Math.max(0, strength.value + d * 0.05)); strength.set(+v.toFixed(2)); settings.set({ parallax: strength.value }); offerLock(); return true; }
       if (step === 'card' && d) { card.nudge(d * (e.shiftKey ? 10 : 1)); return true; }
       if (step === 'distance' && d) { nudge(d); return true; }
