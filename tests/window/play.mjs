@@ -25,10 +25,9 @@ try {
   await (await page.context().newCDPSession(page)).send('Emulation.setDeviceMetricsOverride', { width: L.px[0], height: L.px[1], screenWidth: L.px[0], screenHeight: L.px[1], deviceScaleFactor: 1, mobile: false });
   // The app asks Windows whether this is the screen of a laptop, and asks again whenever the window moves.
   await app.evaluate(({ screen, BrowserWindow }, lid) => { const real = screen.getDisplayMatching.bind(screen); let id = 0; screen.getDisplayMatching = b => ({ ...real(b), id: ++id, internal: lid, label: 'the laptop of the film', size: { width: 1, height: 1 } }); BrowserWindow.getAllWindows()[0].emit('move'); }, where === 'lid');
-  await page.evaluate(([how, L, lid]) => {
-    // Windows does not know the laptop of the film: what it says about this computer must not come through.
-    addEventListener('jarvis:host', e => { if (e.detail?.film) return; e.stopImmediatePropagation(); }, { capture: true });
-    __jarvis.settings.set({ seenIntro: true, ...(how === 'set' ? { screenInches: L.inches, cameraFov: L.fov } : {}) }); dispatchEvent(new CustomEvent('jarvis:host', { detail: { film: true, lid, inches: L.inches } })); dispatchEvent(new Event('resize')); }, [how, L, where === 'lid']);
+  // It hears about this computer first, then about the laptop of the film.
+  await page.waitForTimeout(1500);
+  await page.evaluate(([how, L, lid]) => { __jarvis.settings.set({ seenIntro: true, ...(how === 'set' ? { screenInches: L.inches, cameraFov: L.fov } : {}) }); dispatchEvent(new CustomEvent('jarvis:host', { detail: { lid, inches: L.inches } })); dispatchEvent(new Event('resize')); }, [how, L, where === 'lid']);
   await page.getByText('Start camera').click(); await page.waitForFunction(() => __jarvis.camera.status.kind === 'running', null, { timeout: 60000 });
   // The clip begins when the camera opens, and loading the models takes longer than its quiet start: begin again with everything loaded.
   await page.waitForTimeout(2000); await page.evaluate(async () => { __jarvis.camera.stop(); await new Promise(r => setTimeout(r, 500)); await __jarvis.camera.start(); });
