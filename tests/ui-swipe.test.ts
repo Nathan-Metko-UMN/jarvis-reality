@@ -38,6 +38,9 @@ describe('big swipes', () => {
     expect(play({ right: x(move(-0.2, 0.2, 1, 0.3)) }, { change: (h) => { (h.right.pinch[0] as { down: boolean }).down = true; } })).toEqual([]);
     expect(play({ right: x(move(-0.2, 0.2, 1, 0.3)) }, { change: (h) => { (h.right as { openness: number }).openness = 0.2; } })).toEqual([]);
   });
+  it('does not take a slow way for a swipe because no picture came meanwhile', () => {
+    for (const took of [0.65, 0.72]) { const way = move(-0.1, 0.2, 1, took); expect(play({ right: t => t > 1.03 && t < 0.97 + took ? null : [way(t), 0] })).toEqual([]); }
+  });
   // A hand that is taken down leaves the picture on its way, faster than a hand at rest.
   const lowered = (at: number, out = 0, took = 0.5): Way => t => { const y = move(0, -0.45, at, took)(t); return y < -0.2 ? null : [-0.1 - move(0, out, at, took)(t), y]; };
   const again = (dir: 1 | -1, times: number[]) => x(t => times.reduce((s, at) => s + move(0, 0.36 * dir, at, 0.3)(t) - move(0, 0.36 * dir, at + 0.7, 0.8)(t), -0.18 * dir));

@@ -41,6 +41,12 @@ On closing it asks `window.__jarvisHost` first, so that a running recording is s
 
 Development only: `JARVIS_DIST` runs another build, `JARVIS_SAVE_DIR` redirects saved files.
 
+`tracking/reach.ts` makes every webcam alike: the palm is the ruler that says how many metres the picture is wide where the hands are
+(`seen.span`), and how many world units a metre of hand movement is (`seen.scale`). Judge speeds and distances of hands in metres with
+those, never in parts of the picture. `ScreenInfo.zoom` enlarges the camera view for wide lenses; the background and every hand point go
+through `coverSize()`, which applies it. It means nothing in the hologram room. `tracking/picture.ts` brightens dark, pale and backlit
+pictures before the hand model sees them.
+
 ## Test log and measuring
 
 `diag/format.ts` documents the file and holds the reader; Node can import it directly:

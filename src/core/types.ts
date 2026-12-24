@@ -51,7 +51,7 @@ export interface HandState {
   palm: Vec3;
   /** The palm as the last camera picture showed it, neither smoothed nor held still while the hand is lost: when it was taken
    *  (ms, -1 = never), metres to the user's right of and above the middle of the picture, metres from the camera. */
-  seen: { at: number; x: number; y: number; distance: number; /** screen units (on the glass) for one metre of hand, whatever the camera */ scale: number; /** metres across the picture where the hands are */ span?: number };
+  seen: { at: number; x: number; y: number; distance: number; /** screen units (on the glass) for one metre of hand, whatever the camera */ scale: number; /** metres across the picture where the hands are */ span?: number; /** place of the palm in the mirrored picture, 0..1 */ u?: number; v?: number };
   /** Palm velocity in units/s. */
   velocity: Vec3;
   /** Midpoint of thumb tip & index tip: the grab point, world space. Stable while pinching. */

@@ -45,7 +45,7 @@ export class TrackingCore {
   /** The hand model is being exchanged: until then a missing result says nothing about the hands. */
   patientUntil = -1;
 
-  constructor(direct: boolean) {
+  constructor(private readonly direct: boolean) {
     this.hands = { left: new HandChannel('left', { direct }), right: new HandChannel('right', { direct }) };
     this.arms = { left: new ArmChannel('left', direct), right: new ArmChannel('right', direct) };
     this.head = new HeadChannel(direct);
@@ -60,7 +60,9 @@ export class TrackingCore {
 
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
     this.settings = s;
-    this.screen = screen; screen.zoom = this.reach.zoom;
+    this.screen = screen;
+    // The simulator is given the same object and knows no camera.
+    if (!this.direct) screen.zoom = this.reach.zoom;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
     this.head.configure(s, screen);
   }
@@ -101,11 +103,11 @@ export class TrackingCore {
     for (const side of SIDES) {
       const h = raw[chosen[side]];
       if (!h) continue;
-      this.reach.hand(clamp(handDistance(h, width, height, this.settings.cameraFov), 0.12, 2), across, ratio, busy, t);
+      this.reach.hand(side, clamp(handDistance(h, width, height, this.settings.cameraFov), 0.12, 2), across, ratio, busy, t);
       this.mapper.map(h, side, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view, this.reach);
       this.hands[side].push(this.mapper, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.12 : 0.03);
       const d = detections[chosen[side]], z = this.mapper.distance, wide = across * z, { seen } = this.hands[side].state;
-      seen.at = t; seen.x = (0.5 - d.x) * wide; seen.y = (0.5 * ratio - d.y) * wide; seen.distance = z;
+      seen.at = t; seen.x = (0.5 - d.x) * wide; seen.y = (0.5 * ratio - d.y) * wide; seen.distance = z; seen.u = 1 - d.x; seen.v = d.y / ratio;
       seen.span = this.reach.span;
       seen.scale = this.view === 'ar' ? coverSize(width, height, this.screen).width / this.reach.span : (this.screen.width * this.settings.reach) / this.reach.across;
       const w = this.wrists[side];
@@ -140,7 +142,7 @@ export class TrackingCore {
   }
 
   update(dt: number, now: number) {
-    this.reach.update(dt, this.hands.left.holding || this.hands.right.holding);
+    this.reach.update(dt, this.hands.left.holding || this.hands.right.holding, this.hands.left.state.present || this.hands.right.state.present);
     this.screen.zoom = this.reach.zoom;
     this.head.update(dt, now);
     // On a slow machine results are sparse; do not mistake the gap between them for a lost hand.

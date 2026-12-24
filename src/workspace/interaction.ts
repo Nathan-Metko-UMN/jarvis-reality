@@ -80,6 +80,9 @@ const trail = (at: number, to: number, slack: number, k = 1) => { const d = to -
  *  Measured near the fingertips: tips that meet have no direction, but palms are too far apart to scale by. */
 const between = (a: HandCtl, z: HandCtl, dz: number, out: Vector3) => out.set(z.point.x - a.point.x + (a.off.x - z.off.x) / 4, z.point.y - a.point.y + (a.off.y - z.off.y) / 4, dz);
 
+/** World units a hand moves for one real metre, where it is now. */
+const metres = (c: HandCtl) => (c.scale * Math.max(0.3, NEUTRAL_EYE.z - c.raw.z)) / NEUTRAL_EYE.z;
+
 /** World-axis half extents of an oriented box. */
 export function worldHalf(b: Body, out: Vector3): Vector3 {
   const e = m1.makeRotationFromQuaternion(b.quaternion).elements, h = b.half, s = b.size;
@@ -131,6 +134,8 @@ class HandCtl {
   /** A pinch that may have been an accident, and for how long it has looked meant since. */
   unsure: Body | null = null;
   meantFor = 0;
+  /** the hand was hardly moving when these fingers closed */
+  calm = false;
   hold: Hold | null = null;
   kind: GrabKind = 'pinch';
   /** reference point of this frame, and the same after the play */
@@ -358,7 +363,7 @@ export class Interactor {
     const l = this.left, r = this.right;
     if (l.absentFor < 1 && r.absentFor < 1 && Math.abs(l.raw.x - r.raw.x) < 1.8 && Math.abs(l.raw.y - r.raw.y) < 1.8) this.closeAt = this.t;
     for (const c of this.ctls) this.updateHover(c, hands[c.side], eye, capture[c.side]);
-    for (const c of this.ctls) this.updateGrab(c, hands[c.side], capture[c.side], dt);
+    for (const c of this.ctls) this.updateGrab(c, hands[c.side], eye, capture[c.side], dt);
     for (let i = this.holds.length - 1; i >= 0; i--) this.moveHold(this.holds[i], dt);
     this.updateScene();
     this.updateDelete(hands, dt);
@@ -448,7 +453,7 @@ export class Interactor {
     return o.hold && o.pressAt > c.pressAt && this.t - c.pressAt < 1 && this.t - o.pressAt < 0.4 ? o.hold.body : null;
   }
 
-  private updateGrab(c: HandCtl, h: HandState, captured: boolean, dt: number): void {
+  private updateGrab(c: HandCtl, h: HandState, eye: Vec3, captured: boolean, dt: number): void {
     const fist = h.gesture === 'fist';
     // Index or middle finger starts a hold; once held, any finger on the thumb keeps it.
     const pressed = h.pinch[0].pressed && h.pinch[0].down || h.pinch[1].pressed && h.pinch[1].down;
@@ -475,15 +480,15 @@ export class Interactor {
         const recent = c.lastHover && this.t - c.lastHoverAt < 0.25 && c.lastHover.grabbable && this.host.bodies.includes(c.lastHover) ? c.lastHover : null;
         const body = c.hover ?? recent;
         // The second of two quick taps is meant, whatever it looks like.
-        if (body && pressed && !(c.tapBody === body && this.t - c.tapAt < DOUBLE_GAP) && this.doubt(c, h, body) >= 1) { c.unsure = body; c.meantFor = 0; }
+        if (body && pressed && !(c.tapBody === body && this.t - c.tapAt < DOUBLE_GAP) && this.doubt(c, h, body, eye) >= 1) { c.unsure = body; c.meantFor = 0; c.calm = c.speed < 0.12 * metres(c); c.pressMove = 0; c.pressPos.copy(c.raw); }
         else if (body) this.take(c, body, pressed ? 'pinch' : 'fist');
         else if (pressed) { c.emptyPinch = true; c.off.set(h.pinchPoint.x - h.palm.x, h.pinchPoint.y - h.palm.y, h.pinchPoint.z - h.palm.z); }
       } else if (c.unsure) {
         if (!pinched || c.unsure !== (c.hover ?? c.lastHover) || !this.host.bodies.includes(c.unsure)) {
-          if (!pinched && this.t - c.pressAt < TAP_SECONDS) { c.tapBody = c.unsure; c.tapAt = this.t; }
+          if (!pinched && this.t - c.pressAt < TAP_SECONDS && c.pressMove < TAP_MOVE) { c.tapBody = c.unsure; c.tapAt = this.t; }
           c.unsure = null;
         }
-        else if ((c.meantFor = this.doubt(c, h, c.unsure) < 0.8 ? c.meantFor + dt : 0) > MEANT_SECONDS) this.take(c, c.unsure, 'pinch');
+        else if ((c.meantFor = this.doubt(c, h, c.unsure, eye) < 0.8 ? c.meantFor + dt : 0) > MEANT_SECONDS) this.take(c, c.unsure, 'pinch');
       } else if (c.emptyPinch && c.hover && !this.scene && (this.t - c.pressAt < 0.2 || this.joins(c) === c.hover)) this.take(c, c.hover, 'pinch'); // closed a touch too early
     }
     if (c.emptyPinch && (!pinched || !c.present)) c.emptyPinch = false;
@@ -496,11 +501,20 @@ export class Interactor {
    * fingers right together. 1 and more is doubt: then the pinch has to go on looking meant for a moment before it takes
    * anything. On the test rig that asks 7 in 100 real pinches to wait, and 69 in 100 accidental ones.
    */
-  private doubt(c: HandCtl, h: HandState, b: Body): number {
-    const other = c === this.left ? this.right : this.left, metre = c.scale * (NEUTRAL_EYE.z - b.position.z) / NEUTRAL_EYE.z, wh = worldHalf(b, v1), over = (v: number, from: number, by: number) => Math.max(0, (v - from) / by);
-    const gap = Math.min(...h.pinch.map((q) => (q.down ? q.gap ?? 0 : 9)));
-    return over(c.speed / metre, 0.08, 0.1) + (other.present && !other.hold ? over(other.speed / metre, 0.08, 0.12) : 0) + over(gap > 8 ? 0 : gap, 0.32, 0.05) + over(0.3 - (this.t - c.hoverSince), 0, 0.3)
-      + (b.held ? 0 : over(Math.max(Math.abs(c.raw.x - b.position.x) / wh.x, Math.abs(c.raw.y - b.position.y) / wh.y), 1, 0.4));
+  private doubt(c: HandCtl, h: HandState, b: Body, eye: Vec3): number {
+    const other = c === this.left ? this.right : this.left, over = (v: number, from: number, by: number) => Math.max(0, (v - from) / by), waited = this.t - c.pressAt;
+    let sum = over(0.3 - (this.t - c.hoverSince), 0, 0.3);
+    // Who closed the fingers at rest and then pulls has long decided.
+    if (!(c.unsure && c.calm)) sum += over(c.speed / metres(c), 0.08, 0.1);
+    if (other.present && !other.hold) sum += over(other.speed / metres(other), 0.08, 0.12);
+    // Some closed fingers always read a little apart, so this counts only at first.
+    if (waited < 0.35) { const gap = Math.min(...h.pinch.map((q) => (q.down ? q.gap ?? 0 : 9))); if (gap < 9) sum += over(gap, 0.32, 0.05); }
+    if (!b.held) {
+      // Where the hand points, seen from the eye, as in touchScore.
+      const wh = worldHalf(b, v1), away = eye.z - b.position.z, k = away / Math.max(0.3, eye.z - c.raw.z), least = 0.2 * clamp(away / 6.5, 0.6, 1.8);
+      sum += over(Math.max(Math.abs(eye.x + (c.raw.x - eye.x) * k - b.position.x) / Math.max(least, wh.x), Math.abs(eye.y + (c.raw.y - eye.y) * k - b.position.y) / Math.max(least, wh.y)), 1, 0.4);
+    }
+    return sum;
   }
 
   private take(c: HandCtl, body: Body, kind: GrabKind): void {
@@ -549,7 +563,7 @@ export class Interactor {
       for (let k = 1; k <= 5; k++) { const v = hold.motion(this.t - 0.04 * k, v3, v4); if (v > peak) { peak = v; v1.copy(v3); v2.copy(v4); } }
       // A flick covers some distance and is on its way when the fingers open. A hand that puts something down stands still
       // first, however fast it then leaves: the later it sets off, the farther it has to come to count. After stretching with both hands, or with a hand in front of the other, nobody throws.
-      const metre = c.scale * (NEUTRAL_EYE.z - body.position.z) / NEUTRAL_EYE.z, far = hold.way(this.t - 0.25), lead = hold.startOf(this.t) - began;
+      const metre = metres(c), far = hold.way(this.t - 0.25), lead = hold.startOf(this.t) - began;
       if (last && c.sinceAbsent > 0.25 && this.t - hold.pairAt > 0.5 && this.t - this.closeAt > 1.2 && far > (THROW_WAY + 0.1 * clamp(lead, 0, 0.3)) * metre && peak > THROW_SPEED * metre && fast > 1.2 * THROW_SPEED * metre) {
         info.thrown = true;
         body.velocity.copy(v1).multiplyScalar(Math.min(1, THROW_MAX / peak));

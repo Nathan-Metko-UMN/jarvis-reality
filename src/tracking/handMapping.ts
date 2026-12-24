@@ -78,7 +78,7 @@ export class HandMapper {
     }
     this.aim[0] = clamp(((0.5 - px) / area.shareX) * reach, -0.95, 0.95) * screen.width;
     this.aim[1] = clamp(((area.centre - py) / area.shareY) * reach, -1.05, 1.05) * screen.height - AIM_LIFT;
-    const depth = area.depth(this.distance);
+    const depth = area.depth(side, this.distance);
     this.aim[2] = clamp(HAND_Z_NEUTRAL + (depth * 10 - Z_NEUTRAL_DIST) * Z_GAIN, HAND_Z_MIN, HAND_Z_MAX);
     if (view === 'ar') {
       const cover = coverSize(width, height, screen), at = imageToScreen(px, py, cover);

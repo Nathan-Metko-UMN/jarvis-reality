@@ -94,7 +94,7 @@ class Track {
     const v = (was[axis] - a[i][axis]) / Math.max(0.03, was.t - a[i].t), d = a[n][axis] - a[i][axis], other = axis === 'x' ? 'y' : 'x';
     // Too fast to be seen leaving, it still shows at the border first when it comes back.
     const sure = v * Math.sign(d) > 0.2 || (v * Math.sign(d) > -0.05 && a[n].edge > 0.4 && Math.abs(d) > (axis === 'x' ? FAR : UP) * this.room)
-      || (a[n].t - was.t < BLUR && Math.abs(d) > LEAP * this.room && this.settled(n - 1));
+      || (a[n].t - was.t < BLUR && Math.abs(d) > Math.max(LEAP * this.room, EASY * (a[n].t - was.t)) && this.settled(n - 1));
     return a[i].t - a[0].t >= 0.09 && sure ? { d, across: Math.abs(a[n][other] - a[i][other]), seconds: a[n].t - a[i].t, open: a[i].open || was.open || this.wasOpen(i), from: i } : NONE;
   }
   /** before it set off: what is made of a blurred hand says little */

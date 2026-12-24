@@ -240,4 +240,16 @@ describe('gestures', () => {
     for (let n = 0; n < 6; n++) frame(50, () => { const d = n % 2 ? -0.12 : 0.12; u.right.move(d, 0, 0.01 * d); u.left.move(-d, 0.004, 0); });
     expect(a.position.distanceTo(new Vector3(0, 0, -3.5))).toBe(0); expect(a.explode).toBe(0); expect(h.log).toEqual([]); expect(h.moves).toHaveLength(0);
   });
+  it('a hand at rest takes whatever lights up: far aside, near, thin, and with fingers that never quite meet', () => {
+    // where the middle of a model at (x, z) is seen from the eye, for a hand at z -2.5
+    const aim = (x: number, z: number) => x * 8.5 / (6 - z);
+    for (const [size, x, z, lift, gap] of [[0.4, 2, -6, 0, 0.15], [0.4, 0.8, 0.5, 0, 0.15], [0.7, 2, -5, 0, 0.15], [1, 0, -2.5, 0, 0.46]]) {
+      const b = new Box('b', x, 0, z); b.setScale(size); h.bodies.splice(0, h.bodies.length, b);
+      u.right.show().at(aim(x, z), lift, -2.5).fingers(gap).pinch(false); frame(40); u.right.pinch(); frame(40); expect(b.held, `${size} ${x} ${z}`).toBeGreaterThan(0); u.right.pinch(false).fingers(null); frame(30);
+    }
+  });
+  it('fingers that close at rest and pull at once take the model along', () => {
+    u.right.show().at(0, 0); frame(40); u.right.fingers(0.4).pinch(); frame(2); u.right.fingers(0.15);
+    frame(20, () => u.right.move(0.035, 0)); expect(a.held).toBeGreaterThan(0); expect(a.position.x).toBeGreaterThan(0.3);
+  });
 });

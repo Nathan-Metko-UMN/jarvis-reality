@@ -8,6 +8,7 @@ import type { GestureName, ScreenInfo, Side, TrackingFrame } from '../src/core/t
 import { createSimTracker, type HandPose } from '../src/tracking';
 import type { SimTracker } from '../src/tracking/simTracker';
 import { TrackingCore } from '../src/tracking/core';
+import { Reach } from '../src/tracking/reach';
 import { Glide, OneEuro, OutlierGate } from '../src/tracking/filters';
 import { createFeatures, dist, measure } from '../src/tracking/handGeometry';
 import { eulerQuat, synthesizeHand } from '../src/tracking/handModel';
@@ -297,16 +298,16 @@ describe('camera mapping', () => {
     for (const pose of [{ yaw: 1.4 }, { pitch: 1.2 }, { pitch: -1.2, roll: 1 }, { curl: [1, 1, 1, 1, 1] }, { yaw: 1.2, curl: [1, 1, 1, 1, 1] }])
       for (const d of [0.3, 0.475, 0.6]) {
         const core = new TrackingCore(false);
-        feed(core, () => [camHand('left', {} as HandPose, 0.475, { u: 0.6, v: 0.5 })], 25); // where it usually is
-        feed(core, () => [camHand('left', pose as HandPose, d, { u: 0.6, v: 0.5 })], 10, 1000);
+        feed(core, () => [camHand('left', {} as HandPose, 0.475, { u: 0.6, v: 0.5 })], 120); // where it usually is
+        feed(core, () => [camHand('left', pose as HandPose, d, { u: 0.6, v: 0.5 })], 10, 4000);
         expect(Math.abs(core.frame.hands.left.palm.z - (HAND_Z_NEUTRAL + (d * 10 - 4.75) * 1.8)), JSON.stringify(pose) + d).toBeLessThan(0.5);
       }
   });
   it('pushing the hand toward the screen moves it deeper into the room', () => {
     const near = new TrackingCore(false), far = new TrackingCore(false);
-    for (const c of [near, far]) feed(c, () => [camHand('right', {} as HandPose, 0.475, { u: 0.4, v: 0.5 })], 25);
-    feed(near, () => [camHand('right', {} as HandPose, 0.35, { u: 0.4, v: 0.5 })], 20, 1000);
-    feed(far, () => [camHand('right', {} as HandPose, 0.6, { u: 0.4, v: 0.5 })], 20, 1000);
+    for (const c of [near, far]) feed(c, () => [camHand('right', {} as HandPose, 0.475, { u: 0.4, v: 0.5 })], 120);
+    feed(near, () => [camHand('right', {} as HandPose, 0.35, { u: 0.4, v: 0.5 })], 20, 4000);
+    feed(far, () => [camHand('right', {} as HandPose, 0.6, { u: 0.4, v: 0.5 })], 20, 4000);
     expect(near.frame.hands.right.palm.z).toBeLessThan(far.frame.hands.right.palm.z - 3);
   });
   it('the pinch cursor covers the whole screen from the comfortable central region, at any depth', () => {
@@ -429,8 +430,8 @@ describe('which way is which', () => {
       const h = camHand(side, { yaw: (way.yaw ?? 0) * k, pitch: (way.pitch ?? 0) * k, roll: (way.roll ?? 0) * k } as HandPose, d, { u: (side === 'right' ? 0.4 : 0.6) - (x * f) / d / 1280, v: 0.5 - (y * f) / d / 720 });
       return mirrored ? { ...h, label: (side === 'right' ? 'left' : 'right') as Side, image: h.image.map((v, i) => (i % 3 ? v : 1 - v)), world: h.world.map((v, i) => (i % 3 ? v : -v)) } : h;
     };
-    feed(c, () => [hand(0)], 20); const p0 = { ...c.frame.hands[side].palm }, q0 = rot();
-    feed(c, (i) => [hand(Math.min(1, i / 25))], 50, 20 * 33);
+    feed(c, () => [hand(0)], 90); const p0 = { ...c.frame.hands[side].palm }, q0 = rot();
+    feed(c, (i) => [hand(Math.min(1, i / 25))], 50, 90 * 33);
     const p = c.frame.hands[side].palm, d = rot().multiply(q0.invert()), a = new Vector3(d.x, d.y, d.z).multiplyScalar(d.w < 0 ? -2 : 2);
     return { x: p.x - p0.x, y: p.y - p0.y, z: p.z - p0.z, a, c };
   }
@@ -448,6 +449,48 @@ describe('which way is which', () => {
   it('AR: the nearer finger is nearer to the viewer', () => {
     // Fingers tipped toward the camera.
     for (const [view, m] of [['room', 1], ['ar', -1]] as const) { const h = move(view, { pitch: -0.7 }).c.frame.hands.right; expect((h.points[12].z - h.points[0].z) * m).toBeLessThan(-0.4); }
+  });
+});
+
+describe('where the hands usually are', () => {
+  const at = (side: Side, d: number, pose: HandPose = {} as HandPose) => camHand(side, pose, d, { u: side === 'right' ? 0.35 : 0.65, v: 0.5 });
+  const go = (view: 'room' | 'ar' = 'room') => { const c = new TrackingCore(false); c.view = view; c.configure(DEFAULT_SETTINGS, { ...screen }); return { c, z: (s: Side) => c.frame.hands[s].palm.z, t: 0, show(hands: () => ReturnType<typeof camHand>[], seconds: number) { const n = Math.round(seconds * 30); feed(c, hands, n, this.t); this.t += n * 33.4; } }; };
+  it('a hand that stays pushed forward stays there, and comes back to the same place', () => {
+    const g = go(); g.show(() => [at('right', 0.475)], 60); const rest = g.z('right');
+    g.show(() => [at('right', 0.37)], 1.5); const pushed = g.z('right'); g.show(() => [at('right', 0.37)], 15);
+    expect(pushed).toBeLessThan(rest - 1); expect(Math.abs(g.z('right') - pushed)).toBeLessThan(0.6);
+    g.show(() => [at('right', 0.475)], 1.5); expect(Math.abs(g.z('right') - rest)).toBeLessThan(0.6);
+  });
+  it('each hand has its own usual distance', () => {
+    const g = go(); g.show(() => [at('right', 0.55)], 10); const alone = g.z('right');
+    g.show(() => [at('right', 0.55), at('left', 0.3)], 15);
+    expect(Math.abs(g.z('right') - alone)).toBeLessThan(0.3); expect(Math.abs(g.z('left') - HAND_Z_NEUTRAL)).toBeLessThan(0.4);
+  });
+  it('a hand near the camera at the start is soon forgotten', () => {
+    const g = go(); g.show(() => [at('right', 0.2)], 1.2); g.show(() => [at('right', 0.475)], 6);
+    expect(Math.abs(g.z('right') - HAND_Z_NEUTRAL)).toBeLessThan(0.7);
+  });
+  it('a fist that has left the picture no longer counts as holding', () => {
+    const g = go('ar'); g.show(() => [at('left', 0.475, { curl: [1, 1, 1, 1, 1] } as HandPose)], 3); expect(g.c.hands.left.holding).toBe(true);
+    g.show(() => [], 3); expect(g.c.hands.left.holding).toBe(false);
+    g.show(() => [at('right', 0.9)], 1); g.show(() => [], 1); g.show(() => [at('right', 0.9)], 4); expect(g.c.screen.zoom).toBeGreaterThan(1.3);
+  });
+  it('another camera view angle changes neither the enlargement nor the depth', () => {
+    for (const view of ['room', 'ar'] as const) {
+      const g = go(view), scr = g.c.screen; g.show(() => [at('right', 0.475)], 10); const z = g.z('right'), zoom = scr.zoom!;
+      g.c.configure({ ...DEFAULT_SETTINGS, cameraFov: 100 }, scr);
+      g.show(() => [at('right', 0.475)], 2); expect(Math.abs(g.z('right') - z), view).toBeLessThan(0.4); expect(Math.abs(scr.zoom! - zoom)).toBeLessThan(0.06);
+    }
+  });
+  it('the picture does not change its size under open hands, and a simulator with the same screen does not reset it', () => {
+    const g = go('ar'); g.show(() => [at('left', 0.5), at('right', 0.5)], 10); const zoom = g.c.screen.zoom!;
+    g.show(() => [at('left', 0.64), at('right', 0.64)], 30); expect(g.c.screen.zoom).toBeCloseTo(zoom, 5);
+    g.show(() => [], 2); g.show(() => [at('right', 0.9)], 0.2); const big = g.c.screen.zoom = 1.4; new TrackingCore(true).configure(DEFAULT_SETTINGS, g.c.screen); expect(g.c.screen.zoom).toBe(big);
+  });
+  it('before a hand is up the enlargement follows the face, and the first face does not move what is held', () => {
+    const r = new Reach(); for (let i = 0; i < 40; i++) { r.face(0.3, 1.7, 1.4, 0.5625, false); r.update(0.033, false); } expect(r.zoom).toBeGreaterThan(1.4);
+    for (let i = 0; i < 120; i++) { r.face(0.3, 0.6, 1.4, 0.5625, false); r.update(0.033, false); } expect(r.zoom).toBeLessThan(1.15);
+    const held = new Reach(), was = held.centre; held.face(0.5, 0.6, 1.4, 0.5625, true); expect(held.centre).toBe(was);
   });
 });
 

@@ -311,7 +311,7 @@ export class HandChannel {
     this.grip = gripOf(side);
   }
   /** Something may be hanging on this hand. */
-  get holding() { return this.recognizer.pinched > 0 || this.recognizer.gesture === 'fist'; }
+  get holding() { return this.live && (this.recognizer.pinched > 0 || this.recognizer.gesture === 'fist'); }
 
   configure(smoothing: number, view: ViewName) {
     // Over the live picture any lag shows at once, while a little jitter hides in it.

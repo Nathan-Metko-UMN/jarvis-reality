@@ -33,9 +33,9 @@ export function createPreview(sh: Shell) {
 
   /** Landmarks arrive in world space; the wrist and shoulder width in the picture put them back over the camera image. */
   function drawHand(hand: HandState, wrist: Vec3 | null, unit: number) {
-    const o = hand.points[0];
+    const { u, v } = hand.seen, o = wrist || u === undefined ? hand.points[0] : hand.palm;
     if (!o) return;
-    const ox = (wrist ? wrist.x : 0.12 + hand.cursor.x * 0.76) * w, oy = (wrist ? wrist.y : 0.2 + hand.cursor.y * 0.7) * hgt;
+    const ox = (wrist ? wrist.x : u ?? 0.12 + hand.cursor.x * 0.76) * w, oy = (wrist ? wrist.y : v ?? 0.2 + hand.cursor.y * 0.7) * hgt;
     g.strokeStyle = hand.pinch.some(p => p.down) ? '#ffffff' : CYAN; g.lineWidth = Math.max(1, w / 130);
     g.beginPath();
     for (const chain of BONES) chain.forEach((id, i) => {
