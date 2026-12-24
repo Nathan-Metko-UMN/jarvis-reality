@@ -186,7 +186,7 @@ export class StringsInstrument implements Instrument {
   private create(f: MusicFrame): void {
     for (let i = 0; i < 2; i++) this.freeFor[i] = this.free[i] ? this.freeFor[i] + f.dt : 0;
     if (!this.free[0] || !this.free[1]) return;
-    const { L, R } = f, near = stageDistance(L.gx, L.gy, R.gx, R.gy, f.s) < START_NEAR;
+    const { L, R } = f, near = stageDistance(L.gx, L.gy, R.gx, R.gy, f.s) < START_NEAR * Math.max(1, f.s.zoom ?? 1);
     if (!near && (Math.min(this.freeFor[0], this.freeFor[1]) < 0.1 || Math.abs(this.freeFor[0] - this.freeFor[1]) > TOGETHER || Math.min(L.age, R.age) > JUST_SEEN || L.gx > R.gx)) return;
     this.free[0] = this.free[1] = false;
     if (this.count >= MAX_STRINGS) { this.say(`${MAX_STRINGS} strings is the limit`); return; }

@@ -31,6 +31,11 @@ const REST = 0.4;
 /** seconds after which a hand that was on its way to a control has got there */
 const WAIT = 0.15;
 
+/** Metres across the picture that leave room for a whole swipe. Where a camera shows less, less of a swipe is seen, and has to do. */
+const ROOM = 0.66, LEAST = 0.68;
+/** seconds and metres: a hand at rest that vanished in a blur and turns up this far away so soon has swiped */
+const BLUR = 0.75, LEAP = 0.27;
+
 /** t: seconds, when the picture was taken */
 interface Sample { t: number; x: number; y: number; open: boolean; /** tangent of the angle off the middle of the picture; most cameras see 0.7 */ edge: number }
 interface Stroke { d: number; across: number; seconds: number; open: boolean; from: number }
@@ -42,6 +47,8 @@ class Track {
   free = 9; private depth = 0; private unseen = 0;
   /** when it last moved more than a little, on the clock given to push() */
   lastMove = -9;
+  /** How much of a swipe this camera shows, 1 = all that is needed. */
+  room = 1;
   clear() { this.samples.length = 0; }
   /** true when there is a new picture of the hand */
   push(h: HandState, dt: number, now: number): boolean {
@@ -52,6 +59,7 @@ class Track {
     if (t === last) { if ((this.unseen += dt) > LOST) a.splice(0, a.length - 1); return false; }
     this.unseen = 0;
     if (t < last || t - last > LOST) this.clear();
+    this.room = Math.min(1, Math.max(LEAST, (h.seen.span ?? ROOM) / ROOM));
     const gap = Math.min(0.2, t - last), z = this.depth = a.length ? this.depth + (h.seen.distance - this.depth) * damp(3, gap) : h.seen.distance, k = z / h.seen.distance;
     a.push({ t, x: h.seen.x * k, y: h.seen.y * k, open: h.openness > 0.5 && this.free > 0, edge: Math.max(Math.abs(h.seen.x), Math.abs(h.seen.y) * 1.7) / h.seen.distance });
     while (a[0].t < t - 1.9) a.shift();
@@ -74,7 +82,7 @@ class Track {
       const really = Math.max(took * 0.55, took - 0.45 * (a[i + 1].t - a[i].t + tail)), way = Math.abs(d);
       // What the first picture of a hand shows is the end of its way into view.
       if (a[i].t - a[0].t < 0.09) break;
-      if (way > Math.abs(best.d) && way / really >= (least === FAST && way > FAR ? EASY : least)) best = { d, across: Math.abs(axis === 'x' ? end.y - a[i].y : end.x - a[i].x), seconds: took, open: open >= count * 0.5 || this.wasOpen(i), from: i };
+      if (way > Math.abs(best.d) && way / really >= (least === FAST && way > FAR * this.room ? EASY : least)) best = { d, across: Math.abs(axis === 'x' ? end.y - a[i].y : end.x - a[i].x), seconds: took, open: open >= count * 0.5 || this.wasOpen(i), from: i };
     }
     return best;
   }
@@ -85,7 +93,8 @@ class Track {
     let i = n - 2; while (i > 0 && a[i].t > was.t - 0.15) i--;
     const v = (was[axis] - a[i][axis]) / Math.max(0.03, was.t - a[i].t), d = a[n][axis] - a[i][axis], other = axis === 'x' ? 'y' : 'x';
     // Too fast to be seen leaving, it still shows at the border first when it comes back.
-    const sure = v * Math.sign(d) > 0.2 || (v * Math.sign(d) > -0.05 && a[n].edge > 0.4 && Math.abs(d) > (axis === 'x' ? FAR : UP));
+    const sure = v * Math.sign(d) > 0.2 || (v * Math.sign(d) > -0.05 && a[n].edge > 0.4 && Math.abs(d) > (axis === 'x' ? FAR : UP) * this.room)
+      || (a[n].t - was.t < BLUR && Math.abs(d) > LEAP * this.room && this.settled(n - 1));
     return a[i].t - a[0].t >= 0.09 && sure ? { d, across: Math.abs(a[n][other] - a[i][other]), seconds: a[n].t - a[i].t, open: a[i].open || was.open || this.wasOpen(i), from: i } : NONE;
   }
   /** before it set off: what is made of a blurred hand says little */
@@ -137,16 +146,17 @@ export class Swipes {
       if (Math.min(left.free, right.free) < 0.35) { if (pending) this.arrived(pending.swipe.hand, pending.swipe.dir); return null; }
       const way = (q: Track, fresh: boolean, axis: 'x' | 'y') => { const s = q.stroke(axis, axis === 'y' ? RAISE : FAST); return s.d || !fresh ? s : q.returned(axis); };
       const l = way(left, a, 'x'), r = way(right, b, 'x'), level = (q: Stroke) => q.open && q.across < 0.5 * Math.abs(q.d);
+      const { room } = left.last > right.last ? left : right;
       const back = (d: number) => since < RETURN && (this.firedDir === ANY || Math.sign(d) === -this.firedDir);
       const hand: Side = Math.abs(l.d) > Math.abs(r.d) ? 'left' : 'right', [one, other] = hand === 'left' ? [l, r] : [r, l], rest = this.tracks[hand === 'left' ? 'right' : 'left'];
       const dir = Math.sign(one.d) as -1 | 1, made: Swipe = { what: 'side', dir, hand, travel: Math.abs(one.d), seconds: one.seconds };
       if (pending) {
         const o = pending.swipe.hand === 'left' ? r : l;
-        if (o.d * pending.swipe.dir > BOTH * 0.8) return this.fire({ ...pending.swipe, what: 'both' });
+        if (o.d * pending.swipe.dir > BOTH * 0.8 * room) return this.fire({ ...pending.swipe, what: 'both' });
         if (o.d * pending.swipe.dir < -0.09) this.pending = null; // hands that part or meet do something else
       } else if (!back(one.d)) {
-        if (l.d * r.d > 0 && Math.abs(other.d) > BOTH && level(l) && level(r)) return this.fire({ ...made, what: 'both' });
-        if (Math.abs(one.d) > SIDE && level(one)) {
+        if (l.d * r.d > 0 && Math.abs(other.d) > BOTH * room && level(l) && level(r)) return this.fire({ ...made, what: 'both' });
+        if (Math.abs(one.d) > SIDE * room && level(one)) {
           const slow = rest.stroke('x', 0.25).d; // even a slower second hand means something
           if (slow * dir < -0.07) return null;
           // Hands that talk move both, and keep moving: a swipe sets off from rest, while the other hand rests or comes along.
@@ -158,7 +168,7 @@ export class Swipes {
       }
       if (up && !this.pending && since > 1) for (const side of ['left', 'right'] as const) {
         const track = this.tracks[side], u = way(track, side === 'left' ? a : b, 'y'), rest = this.tracks[side === 'left' ? 'right' : 'left'], alone = track.last - rest.last > 0.6; // two hands in view are talking or at work
-        if (u.d > UP && u.open && u.across < 0.4 * u.d && alone && track.settled(u.from, 0.25)) return this.fire({ what: 'up', dir: 0, hand: side, travel: u.d, seconds: u.seconds });
+        if (u.d > UP * room && u.open && u.across < 0.4 * u.d && alone && track.settled(u.from, 0.25)) return this.fire({ what: 'up', dir: 0, hand: side, travel: u.d, seconds: u.seconds });
       }
     }
     if (this.pending && over[this.pending.swipe.hand]) {

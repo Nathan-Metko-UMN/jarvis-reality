@@ -3,9 +3,10 @@
 //     --only grab,ui        scenarios whose name starts so       --n 40       attempts per cell (default 40)
 //     --rate 30,7           only these tracking rates            --view ar    only this view
 //     --compare <json>      what got better or worse since       --out <json> where to write
+//     --cameras             other webcams instead of other speeds: lens, shape, tilt, light
 //     --ideal               perfect camera: what fails now is a rule, not the tracking
 //     --trace grab-pinch,ar,7,3                  one attempt step by step: gesture, view, rate (or ideal), number
-//     --src <folder>        another copy of src/                 --workers 8  --list  --by (per person)  --directions  --head  --help
+//     --src <folder>        another copy of src/                 --workers 8  --list  --by (per person)  --directions  --head  --smooth [names]  --help
 //   node scripts/gestures.mjs --log <file>         replays a test log saved by the app
 import fs from 'node:fs';
 import os from 'node:os';
@@ -44,18 +45,19 @@ async function build(src, file = 'worker') {
 
 async function main() {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i < 0 ? undefined : a[i + 1] ?? ''; }, has = (k) => a.includes(`--${k}`);
-  if (has('help')) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 11).join('\n')); return; }
+  if (has('help')) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 12).join('\n')); return; }
   fs.mkdirSync(OUT, { recursive: true });
   const t0 = Date.now(), { dir, entry } = await build(opt('src'), has('log') ? 'replayLog' : 'worker');
   try {
     if (has('log')) { const { replayFile } = await import(entry); await replayFile(path.resolve(opt('log'))); return; }
-    const { catalogue, table, compare, compass, trace, ways, heads, headTable, CONDITIONS } = await import(entry);
-    if (has('trace')) { const [id, v, rate, k] = opt('trace').split(','); await trace(id, v, CONDITIONS.findIndex((c) => (rate === 'ideal' ? c.ideal : c.rate === +rate && !c.ideal)), +(k ?? 0), +(opt('every') ?? 0.1)); return; }
+    const { catalogue, table, compare, compass, trace, ways, heads, headTable, smooth, smoothTable, CONDITIONS } = await import(entry);
+    if (has('trace')) { const [id, v, rate, k] = opt('trace').split(','); await trace(id, v, CONDITIONS.findIndex((c) => (rate === 'ideal' ? c.ideal : c.lens ? c.name === rate : c.rate === +rate && !c.ideal)), +(k ?? 0), +(opt('every') ?? 0.1)); return; }
     if (has('directions')) { console.log(compass(await ways())); return; }
+    if (has('smooth')) { console.log(smoothTable(await smooth((opt('smooth') || '').startsWith('--') || !opt('smooth') ? CONDITIONS.filter((c) => !c.ideal).map((c) => c.name) : opt('smooth').split(',')))); return; }
     if (has('head')) { console.log(headTable(heads())); return; }
     if (has('list')) { for (const s of catalogue()) console.log(s.id.padEnd(20), s.views.join('+').padEnd(9), s.label); return; }
     const only = opt('only')?.split(','), n = +(opt('n') ?? 40), rates = opt('rate')?.split(',').map(Number), view = opt('view');
-    const conds = CONDITIONS.map((c, i) => [c, i]).filter(([c]) => (has('ideal') ? c.ideal : !c.ideal && (!rates || rates.includes(c.rate)))).map(([, i]) => i);
+    const conds = CONDITIONS.map((c, i) => [c, i]).filter(([c]) => (has('cameras') ? c.lens && (!opt('cameras') || opt('cameras').startsWith('--') || opt('cameras').split(',').includes(c.name)) : c.lens ? false : has('ideal') ? c.ideal : !c.ideal && (!rates || rates.includes(c.rate)))).map(([, i]) => i);
     const jobs = [];
     for (const s of catalogue()) if (!only || only.some((o) => s.id.startsWith(o))) for (const v of s.views) if (!view || v === view) for (const cond of conds) {
       const total = Math.max(1, Math.round(n * (s.share ?? 1))), step = s.share && s.share < 1 ? 1 : 6;

@@ -22,6 +22,21 @@ mode or the button pointer. No camera, no window, no sound. It takes well under 
   the camera's point of view: in the room a hand that comes toward the camera goes into the scene, in the camera view
   (a mirror) it comes nearer.
 
+## Other webcams
+
+```
+node scripts/gestures.mjs --cameras                             the same gestures through seven kinds of webcam
+node scripts/gestures.mjs --cameras narrow,dim --only throw     some of them
+node scripts/gestures.mjs --smooth usual,dim                    how steady and how even the drawn hand is
+```
+
+`usual` is a 70 degree HD webcam, which is what the app assumes; it is never told which one it has. `narrow` sees 54 degrees,
+`wide` 92, `4:3` is an old 640 x 480 one, `lid` looks up from a laptop, `above` looks down from a monitor and `dim` is a dark
+room: 15 results a second, long exposure, more noise. They are defined in tests/rig/sensor.ts.
+
+`--smooth` holds a hand still and then swings it. `still` is how far it strays on the screen within a fifth of a second (95 of
+100 moments), `ms late` and `px off` compare the drawn course with the true one, `uneven` is how much its speed flutters.
+
 ## Changing something
 
 ```
@@ -38,7 +53,7 @@ gesture did not change either. `--compare` uses two standard errors; with nearly
 those with `--only` and a larger `--n`. `--by` shows the four people separately. `--help` lists the rest.
 
 `npx vitest run tests/rig` is the short version: all directions, ten gestures with a perfect camera, five with a real
-one, and a log replay. Its limits are far below normal; a failure means that something is broken.
+one, seven through other webcams, steadiness in the dark, and a log replay. Its limits are far below normal; a failure means that something is broken.
 
 ## A log from a real person
 

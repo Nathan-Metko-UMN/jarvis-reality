@@ -165,7 +165,7 @@ export const WORKSPACE: Scenario[] = [
       const g: Grab = { at: 0, took: NaN }, m = app.item!, r = app.rng, { left, right } = app.me, q0 = new Quaternion(), q1 = new Quaternion(), a = r.between(0.45, 0.8) * r.sign();
       await app.run((function* () {
         yield* raiseBoth(app); yield* takeBoth(app, g); if (held(app) < 2) return; q0.copy(m.quaternion);
-        const d = span(app) / 2, dy = d * Math.sin(a), dx = d * (1 - Math.cos(a)); yield Math.max(right.nudge(-dx, dy, 0, { dur: 0.6 }), left.nudge(dx, -dy, 0, { dur: 0.6 })) + 0.45; q1.copy(m.quaternion);
+        const d = Math.max(0.035, span(app) / 2), dy = d * Math.sin(a), dx = d * (1 - Math.cos(a)); yield Math.max(right.nudge(-dx, dy, 0, { dur: 0.6 }), left.nudge(dx, -dy, 0, { dur: 0.6 })) + 0.45; q1.copy(m.quaternion);
       })());
       if (!(g.took >= 0)) return { ok: false, why: g.early ? 'grabbed before the pinch' : 'not grabbed by both' };
       if (held(app) < 2) return { ok: false, why: 'one hand slipped off' };
@@ -190,14 +190,14 @@ export const WORKSPACE: Scenario[] = [
     id: 'throw', label: 'Throw it on purpose', mode: 'workspace', views: BOTH, unit: 'deg',
     async run(app) {
       const h = hand(app), g: Grab = { at: 0, took: NaN }, m = app.item!, r = app.rng, a = r.between(-0.5, 0.7), m1 = h.side === 'right' ? 1 : -1, v = new Vector3(), dir = new Vector3(Math.cos(a) * m1, Math.sin(a), 0); let t0 = 0;
-      app.watch.push(() => { if (t0 && !v.lengthSq() && !held(app)) v.copy(m.velocity); });
       await app.run((function* () {
         yield* raise(app, h); yield* take(app, h, g); if (!held(app)) return; yield 0.2;
         const d = r.between(0.22, 0.34), T = d / r.between(0.7, 1); h.nudge(-dir.x * 0.03, -dir.y * 0.03, 0, { dur: 0.2 }); yield 0.2;
         h.nudge(dir.x * d, dir.y * d, 0, { dur: T }); yield T * r.between(0.35, 0.55); t0 = app.t; h.release({ dur: 0.09 }); yield T;
       })(), 0.6);
       if (!t0) return { ok: false, why: grabWhy(app, g) || 'slipped off' };
-      const rel = app.first('release', t0), err = (v.angleTo(dir) * 180) / Math.PI, why = !rel ? 'would not let go' : !rel.thrown ? 'dropped instead of flying' : err > 45 ? 'flew somewhere else' : '';
+      const rel = app.first('release', t0); if (rel) v.fromArray(rel.v as number[]); // before it bounces off the edge of the view
+      const err = (v.angleTo(dir) * 180) / Math.PI, why = !rel ? 'would not let go' : !rel.thrown ? 'dropped instead of flying' : err > 45 ? 'flew somewhere else' : '';
       return { ok: !why, why, err: rel?.thrown ? err : undefined, react: rel ? rel.t - t0 : undefined };
     },
   },

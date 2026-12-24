@@ -34,9 +34,9 @@ export function unprojectFrom(eye: Readonly<Vec3>, sx: number, sy: number, z: nu
   out.x = eye.x + (sx - eye.x) * k; out.y = eye.y + (sy - eye.y) * k; out.z = z;
   return out;
 }
-/** Size in world units (on z = 0) of a camera picture that covers the whole screen without distortion. */
+/** Size in world units (on z = 0) of a camera picture that covers the whole screen without distortion, enlarged by s.zoom. */
 export function coverSize(videoW: number, videoH: number, s: ScreenInfo): { width: number; height: number } {
-  const k = Math.max(s.width / videoW, s.height / videoH);
+  const k = Math.max(s.width / videoW, s.height / videoH) * (s.zoom ?? 1);
   return { width: videoW * k, height: videoH * k };
 }
 /** Raw (un-mirrored) image position 0..1, origin top-left -> screen-plane world units in the mirrored AR picture. */

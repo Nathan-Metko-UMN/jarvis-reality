@@ -8,7 +8,7 @@ import type { Settings } from '../../src/core/types';
 import { TrackingCore } from '../../src/tracking/core';
 import { SCREEN } from './app';
 import { Rng } from './rng';
-import { CH, CW, FOV, face } from './sensor';
+import { CH, CW, FOV, face, useLens } from './sensor';
 
 /** face results per second and ms from picture to result, as measured on fast, busy and starved computers */
 export const HEAD_CONDITIONS = [[30, 30], [15, 60], [8, 120], [4.7, 210]] as const;
@@ -19,6 +19,7 @@ const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (6 
 const HOME = { x: 0, y: SCREEN.cameraY! + 1.2, z: NEUTRAL_EYE.z };
 /** Eye positions as drawn 60 times a second, next to the true ones, in units of 10 cm from the true start position. */
 export function follow(path: Path, seconds: number, rate: number, delay: number, o: { noise?: number; settings?: Partial<Settings>; seed?: number } = {}) {
+  useLens();
   const core = new TrackingCore(false), rng = new Rng(o.seed ?? 5), queue: { at: number; t: number }[] = [], out: { t: number; eye: [number, number, number]; true: [number, number, number] }[] = [];
   core.configure({ ...DEFAULT_SETTINGS, cameraFov: FOV, ...o.settings }, SCREEN); core.head.autoCenter = true;
   // Two seconds to find the neutral place come first.

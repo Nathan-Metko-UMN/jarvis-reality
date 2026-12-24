@@ -1,4 +1,6 @@
 /** Everything between raw model output and TrackingFrame. No DOM, no worker: the camera, the simulator and the tests all drive this. */
+import { clamp } from '../core/math';
+import { coverSize } from '../core/projection';
 import { DEFAULT_SETTINGS } from '../core/settings';
 import type { ScreenInfo, Settings, Side, TrackingFrame, ViewName } from '../core/types';
 import { ArmChannel, type WristHint } from './armTracker';
@@ -9,6 +11,7 @@ import { HandAssigner, type Detection } from './identity';
 import { PALM_POINTS } from './handGeometry';
 import { unmirrorFace, unmirrorHand, unmirrorPose } from './mirror';
 import type { RawFace, RawHand, RawPose } from './protocol';
+import { Reach } from './reach';
 
 const SIDES: readonly Side[] = ['left', 'right'];
 /** Metres from the camera. Hands further away belong to somebody in the background. */
@@ -26,6 +29,8 @@ export class TrackingCore {
   private viewName: ViewName = 'room';
   private readonly assigner = new HandAssigner();
   private readonly mapper = new HandMapper();
+  /** What a movement of the hand means on the screen, learned from the picture. */
+  readonly reach = new Reach();
   private readonly wrists: Record<Side, WristHint> = { left: { x: 0, y: 0, distance: 0, t: -1e9 }, right: { x: 0, y: 0, distance: 0, t: -1e9 } };
   private readonly aim = new Float64Array(3);
   private readonly local = new Float64Array(63);
@@ -55,7 +60,7 @@ export class TrackingCore {
 
   configure(s: Readonly<Settings>, screen: ScreenInfo) {
     this.settings = s;
-    this.screen = screen;
+    this.screen = screen; screen.zoom = this.reach.zoom;
     for (const h of SIDES) this.hands[h].configure(s.smoothing, this.view);
     this.head.configure(s, screen);
   }
@@ -92,13 +97,17 @@ export class TrackingCore {
     const l = detections[chosen.left], r = detections[chosen.right];
     const apart = l && r ? Math.hypot(l.x - r.x, l.y - r.y) / (l.size + r.size) : 9, touching = apart < 0.4;
     if (apart < 0.6) this.overlap = now;
+    const across = 2 * Math.tan((this.settings.cameraFov * Math.PI) / 360), busy = this.hands.left.holding || this.hands.right.holding;
     for (const side of SIDES) {
       const h = raw[chosen[side]];
       if (!h) continue;
-      this.mapper.map(h, side, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view);
+      this.reach.hand(clamp(handDistance(h, width, height, this.settings.cameraFov), 0.12, 2), across, ratio, busy, t);
+      this.mapper.map(h, side, width, height, this.settings.cameraFov, this.settings.reach, this.screen, this.view, this.reach);
       this.hands[side].push(this.mapper, this.view, h.score, t, now, touching ? 0.4 : atBorder(h) ? 0.12 : 0.03);
-      const d = detections[chosen[side]], z = this.mapper.distance, wide = 2 * Math.tan((this.settings.cameraFov * Math.PI) / 360) * z, { seen } = this.hands[side].state;
+      const d = detections[chosen[side]], z = this.mapper.distance, wide = across * z, { seen } = this.hands[side].state;
       seen.at = t; seen.x = (0.5 - d.x) * wide; seen.y = (0.5 * ratio - d.y) * wide; seen.distance = z;
+      seen.span = this.reach.span;
+      seen.scale = this.view === 'ar' ? coverSize(width, height, this.screen).width / this.reach.span : (this.screen.width * this.settings.reach) / this.reach.across;
       const w = this.wrists[side];
       w.x = h.image[0]; w.y = h.image[1]; w.distance = this.mapper.distance; w.t = t;
     }
@@ -109,14 +118,17 @@ export class TrackingCore {
     this.hands[side].push(this.simulated, 'room', 1, now, now);
     // The whole screen is half a metre wide for it.
     const { seen } = this.hands[side].state, k = 0.5 / this.screen.width;
-    seen.at = now; seen.x = this.aim[0] * k; seen.y = this.aim[1] * k;
+    seen.at = now; seen.x = this.aim[0] * k; seen.y = this.aim[1] * k; seen.scale = 1 / k;
   }
   pushFace(f: RawFace | null, width: number, height: number, t: number) {
     if (f && this.settings.cameraMirrored) f = unmirrorFace(f);
     this.head.pushFace(f, width, height, this.settings.cameraFov, t);
     if (f) {
       const eye = this.head.measuredDistance;
-      if (eye > 0) this.headDistance = eye / 10;
+      if (eye > 0) {
+        this.headDistance = eye / 10;
+        this.reach.face((f.image[1] + f.image[3] + f.image[5] + f.image[7]) / 4, this.headDistance, 2 * Math.tan((this.settings.cameraFov * Math.PI) / 360), height / width, this.hands.left.holding || this.hands.right.holding);
+      }
     }
   }
   pushPose(p: RawPose | null, width: number, height: number, t: number) {
@@ -128,6 +140,8 @@ export class TrackingCore {
   }
 
   update(dt: number, now: number) {
+    this.reach.update(dt, this.hands.left.holding || this.hands.right.holding);
+    this.screen.zoom = this.reach.zoom;
     this.head.update(dt, now);
     // On a slow machine results are sparse; do not mistake the gap between them for a lost hand.
     const grace = now < this.patientUntil ? 1500 : Math.max(GRACE_MS, this.handInterval * 2.5);

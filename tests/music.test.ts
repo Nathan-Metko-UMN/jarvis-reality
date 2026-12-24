@@ -12,7 +12,7 @@ function hand(side: Side, over: Partial<Omit<HandState, 'pinch'>> & { sx?: numbe
   const { sx = 0, sy = 0, down = false, ...rest } = over, p = M.fromStage(sx, sy, -2.5, S, { x: 0, y: 0, z: 0 });
   const pinch = (d: boolean) => ({ strength: d ? 1 : 0, down: d, pressed: false, released: false, heldFor: 0 });
   return {
-    side, present: true, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: 0.5 }, confidence: 1, points: Array.from({ length: 21 }, () => ({ ...p })), palm: { ...p }, velocity: { x: 0, y: 0, z: 0 },
+    side, present: true, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: 0.5, scale: 6 }, confidence: 1, points: Array.from({ length: 21 }, () => ({ ...p })), palm: { ...p }, velocity: { x: 0, y: 0, z: 0 },
     pinchPoint: { ...p }, cursor: { x: 0, y: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0, curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0],
     spread: 0, openness: 1, pinch: [pinch(down), pinch(false), pinch(false), pinch(false)], gesture: 'open', gestureHeld: 0, ...rest,
   };

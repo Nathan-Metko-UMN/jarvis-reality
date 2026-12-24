@@ -23,7 +23,7 @@ const newPinch = (): PinchState => ({ strength: 0, down: false, pressed: false, 
 export function createHandState(side: Side): HandState {
   const palm = { x: side === 'right' ? 1 : -1, y: -0.5, z: -2.5 };
   return {
-    side, present: false, appeared: false, vanished: false, confidence: 0, seen: { at: -1, x: 0, y: 0, distance: 0.5 },
+    side, present: false, appeared: false, vanished: false, confidence: 0, seen: { at: -1, x: 0, y: 0, distance: 0.5, scale: 6 },
     points: Array.from({ length: 21 }, () => ({ ...palm })), palm: { ...palm }, velocity: { x: 0, y: 0, z: 0 },
     pinchPoint: { ...palm }, cursor: { x: 0.5, y: 0.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0,
     curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0], spread: 0, openness: 1,
@@ -80,7 +80,8 @@ export class Recognizer {
   private nearFor = -1; private signs = 0; private openFor = -1;
   /** How far open each finger was lately. */
   private readonly top = new Float64Array(4);
-  private readonly gap = new Float64Array(4);
+  /** Thumb to each finger, palm lengths; less for the finger that bends toward it. */
+  readonly gap = new Float64Array(4);
   /** speed of the palm, units/s, eased */
   pace = 0;
   private readonly proof = new Float64Array(NAMES.length);
@@ -284,7 +285,9 @@ export class HandChannel {
   private readonly aimXY = new OneEuro(2, 2, 1, 0.5, 4);
   private readonly aimZ = new OneEuro(1);
   /** The 21 drawn offsets and, last, the one of the meeting point. */
-  private readonly shape = new OneEuro(N + 3, 3);
+  private readonly shape = new OneEuro(N + 3, 3, 1, 0.5, 1);
+  /** The meeting point hangs on the measured turn of the hand, the least steady thing there is, and everything points with it. */
+  private readonly hang = new OneEuro(3, 3, 0.5, 0.25, 1);
   private readonly fine = new OneEuro(63, 3, 5, 6);
   private readonly gaps = new OneEuro(4, 1, 6, 3);
   private readonly gateXY = new OutlierGate(2, 1.1);
@@ -315,7 +318,7 @@ export class HandChannel {
     if (view === 'ar') smoothing *= 0.5;
     tune(this.aimXY, smoothing, [3.2, 2.2], [1.6, 1.8]);
     tune(this.aimZ, smoothing, [1.4, 0.7], [0.35, 0.3]);
-    tune(this.shape, smoothing, [4.5, 5], [1.2, 2.5]);
+    tune(this.shape, smoothing, [3, 3.4], [0.65, 1.7]);
   }
 
   /** t: capture time (ms), now: arrival time (ms) */
@@ -325,7 +328,7 @@ export class HandChannel {
     if (view !== this.view) {
       // Same hand, different coordinates: start the position filters afresh, keep pinches and gestures.
       this.view = view;
-      for (const x of [this.aimXY, this.aimZ, this.shape, this.gateXY, this.gateZ, this.glideAim, this.glideShape]) x.reset();
+      for (const x of [this.aimXY, this.aimZ, this.shape, this.hang, this.gateXY, this.gateZ, this.glideAim, this.glideShape]) x.reset();
       this.jumped = this.turned = true;
     }
     const gap = this.lastSeen < 0 ? Infinity : now - this.lastSeen;
@@ -349,7 +352,9 @@ export class HandChannel {
       this.recognizer.step(this.fine.step(local, dt), this.side, dt, tips && this.gaps.step(tips, dt), this.pace);
       this.point(sample, dt);
       this.glideAim.push(this.aim, dt, (now - t) / 1000);
-      this.glideShape.push(this.shape.step(this.drawn, dt), dt);
+      const all = this.shape.step(this.drawn, dt), at = this.hang.step(this.drawn.subarray(N), dt);
+      for (let i = 0; i < 3; i++) all[N + i] = at[i];
+      this.glideShape.push(all, dt);
     } else {
       this.recognizer.step(local, this.side, dt);
       this.point(sample, 0);
@@ -376,7 +381,7 @@ export class HandChannel {
   }
 
   private restart() {
-    for (const x of [this.aimXY, this.aimZ, this.shape, this.fine, this.gaps, this.gateXY, this.gateZ, this.glideAim, this.glideShape, this.recognizer]) x.reset();
+    for (const x of [this.aimXY, this.aimZ, this.shape, this.hang, this.fine, this.gaps, this.gateXY, this.gateZ, this.glideAim, this.glideShape, this.recognizer]) x.reset();
     this.lastT = -1; this.rejected = 0;
   }
   /** Make the hand disappear at the next update without waiting for the grace period. */
@@ -400,6 +405,7 @@ export class HandChannel {
     // Several edges between two renders are played back one per update; a full press+release pair is never lost.
     for (let i = 0; i < 4; i++) {
       const p = s.pinch[i];
+      p.gap = r.gap[i];
       p.pressed = p.released = false;
       while (r.toggles[i] > 2) r.toggles[i] -= 2;
       if (r.toggles[i] > 0) {

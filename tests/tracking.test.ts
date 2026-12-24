@@ -297,14 +297,16 @@ describe('camera mapping', () => {
     for (const pose of [{ yaw: 1.4 }, { pitch: 1.2 }, { pitch: -1.2, roll: 1 }, { curl: [1, 1, 1, 1, 1] }, { yaw: 1.2, curl: [1, 1, 1, 1, 1] }])
       for (const d of [0.3, 0.475, 0.6]) {
         const core = new TrackingCore(false);
-        feed(core, () => [camHand('left', pose as HandPose, d, { u: 0.6, v: 0.5 })], 10);
+        feed(core, () => [camHand('left', {} as HandPose, 0.475, { u: 0.6, v: 0.5 })], 25); // where it usually is
+        feed(core, () => [camHand('left', pose as HandPose, d, { u: 0.6, v: 0.5 })], 10, 1000);
         expect(Math.abs(core.frame.hands.left.palm.z - (HAND_Z_NEUTRAL + (d * 10 - 4.75) * 1.8)), JSON.stringify(pose) + d).toBeLessThan(0.5);
       }
   });
   it('pushing the hand toward the screen moves it deeper into the room', () => {
     const near = new TrackingCore(false), far = new TrackingCore(false);
-    feed(near, () => [camHand('right', {} as HandPose, 0.35, { u: 0.4, v: 0.5 })], 20);
-    feed(far, () => [camHand('right', {} as HandPose, 0.6, { u: 0.4, v: 0.5 })], 20);
+    for (const c of [near, far]) feed(c, () => [camHand('right', {} as HandPose, 0.475, { u: 0.4, v: 0.5 })], 25);
+    feed(near, () => [camHand('right', {} as HandPose, 0.35, { u: 0.4, v: 0.5 })], 20, 1000);
+    feed(far, () => [camHand('right', {} as HandPose, 0.6, { u: 0.4, v: 0.5 })], 20, 1000);
     expect(near.frame.hands.right.palm.z).toBeLessThan(far.frame.hands.right.palm.z - 3);
   });
   it('the pinch cursor covers the whole screen from the comfortable central region, at any depth', () => {
@@ -314,6 +316,17 @@ describe('camera mapping', () => {
       expect(at(0.5, 0.22).y).toBeLessThan(0.05); expect(at(0.5, 0.87).y).toBeGreaterThan(0.95);
       const c = at(0.5, 0.54); expect(Math.abs(c.x - 0.5)).toBeLessThan(0.12); expect(Math.abs(c.y - 0.5)).toBeLessThan(0.12);
     }
+  });
+  it('the same movement goes equally far whatever the lens, and so does the camera view as far as it can', () => {
+    const go = (fov: number, view: 'room' | 'ar') => {
+      const c = new TrackingCore(false), f = 0.5 / Math.tan((fov * Math.PI) / 360), scr = { ...screen }; c.view = view; c.configure(DEFAULT_SETTINGS, scr);
+      // through another lens the hand looks smaller or bigger, and is taken to be further away or nearer
+      const seen = 0.475 * (0.5 / Math.tan((70 * Math.PI) / 360) / f), at = (m: number) => () => [camHand('right', {} as HandPose, seen, { u: 0.5 - (m * f) / 0.475, v: 0.5 })];
+      feed(c, at(0), 40); const a = c.frame.hands.right.palm.x; feed(c, at(0.1), 40, 2000); return { way: c.frame.hands.right.palm.x - a, zoom: scr.zoom!, scale: c.frame.hands.right.seen.scale };
+    };
+    // Only a camera that shows less than the usual movement makes it smaller, so that the hand stays in the picture.
+    const wide = go(90, 'room').way, wider = go(108, 'room').way, narrow = go(56, 'room').way; expect(wider / wide).toBeGreaterThan(0.95); expect(wider / wide).toBeLessThan(1.05); expect(narrow / wide).toBeGreaterThan(1.3);
+    const ar = go(70, 'ar'), arWide = go(92, 'ar'); expect(ar.zoom).toBe(1); expect(arWide.zoom).toBeGreaterThan(1.2); expect(arWide.scale / ar.scale).toBeGreaterThan(0.8); expect(arWide.scale / ar.scale).toBeLessThan(1.2);
   });
   it('reach scales the travel', () => {
     const run = (reach: number) => { const c = new TrackingCore(false); c.configure({ ...DEFAULT_SETTINGS, reach }, screen); feed(c, () => [camHand('right', {} as HandPose, 0.475, { u: 0.35, v: 0.54 })], 20); return c.frame.hands.right.palm.x; };

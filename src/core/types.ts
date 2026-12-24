@@ -26,6 +26,8 @@ export type GestureName =
 export interface PinchState {
   /** 0 = far apart, 1 = touching */
   strength: number;
+  /** Thumb to finger in palm lengths, as judged: about 0.2 to 0.35 when they touch. */
+  gap?: number;
   down: boolean;
   /** true only for the single render frame on which it changed */
   pressed: boolean;
@@ -49,7 +51,7 @@ export interface HandState {
   palm: Vec3;
   /** The palm as the last camera picture showed it, neither smoothed nor held still while the hand is lost: when it was taken
    *  (ms, -1 = never), metres to the user's right of and above the middle of the picture, metres from the camera. */
-  seen: { at: number; x: number; y: number; distance: number };
+  seen: { at: number; x: number; y: number; distance: number; /** screen units (on the glass) for one metre of hand, whatever the camera */ scale: number; /** metres across the picture where the hands are */ span?: number };
   /** Palm velocity in units/s. */
   velocity: Vec3;
   /** Midpoint of thumb tip & index tip: the grab point, world space. Stable while pinching. */
@@ -158,6 +160,9 @@ export interface ScreenInfo {
   lid?: boolean;
   /** The camera is certainly not on this screen: it is the one of the laptop, and the window is on a monitor. */
   elsewhere?: boolean;
+  /** Kept up to date by the tracker: how far the camera picture is enlarged beyond filling the screen (1 = not). A camera that
+   *  sees very wide, or somebody sitting far away, would otherwise need huge movements in the camera view. */
+  zoom?: number;
 }
 
 export interface Settings {

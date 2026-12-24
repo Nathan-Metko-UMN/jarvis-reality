@@ -26,7 +26,7 @@ class Rig {
   }
   private blank(side: Side): HandState {
     const v = (): Vec3 => ({ x: 0, y: 0, z: 0 }), p = () => ({ strength: 0, down: false, pressed: false, released: false, heldFor: 9 });
-    return { side, present: false, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: 0.5 }, confidence: 1, points: Array.from({ length: 21 }, v), palm: v(), velocity: v(), pinchPoint: v(), cursor: { x: 0, y: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0, curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0], spread: 0.3, openness: 1, pinch: [p(), p(), p(), p()], gesture: 'none', gestureHeld: 0 };
+    return { side, present: false, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: 0.5, scale: 6 }, confidence: 1, points: Array.from({ length: 21 }, v), palm: v(), velocity: v(), pinchPoint: v(), cursor: { x: 0, y: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0, curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0], spread: 0.3, openness: 1, pinch: [p(), p(), p(), p()], gesture: 'none', gestureHeld: 0 };
   }
   private pose(h: HandState, p: Pose | null) {
     const was = h.present; h.present = !!p; h.appeared = !was && !!p; h.vanished = was && !p;

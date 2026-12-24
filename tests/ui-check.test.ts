@@ -5,7 +5,7 @@ import type { GestureName, HandState, ScreenInfo, Side, ViewName } from '../src/
 
 const v = (x = 0, y = 0, z = 0) => ({ x, y, z }), DT = 1 / 30;
 const hand = (side: Side): HandState => ({
-  side, present: false, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: .5 }, confidence: 1, points: Array.from({ length: 21 }, () => v()), palm: v(0, 0, -2.5), velocity: v(), pinchPoint: v(0, 0, -2.5),
+  side, present: false, appeared: false, vanished: false, seen: { at: -1, x: 0, y: 0, distance: .5, scale: 6 }, confidence: 1, points: Array.from({ length: 21 }, () => v()), palm: v(0, 0, -2.5), velocity: v(), pinchPoint: v(0, 0, -2.5),
   cursor: { x: .5, y: .5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, roll: 0, curl: [0, 0, 0, 0, 0], extended: [true, true, true, true, true], tap: [0, 0, 0, 0, 0], spread: .3, openness: 1,
   pinch: [0, 1, 2, 3].map(() => ({ strength: 0, down: false, pressed: false, released: false, heldFor: 0 })) as HandState['pinch'], gesture: 'open', gestureHeld: 0,
 });

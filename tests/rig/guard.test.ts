@@ -13,6 +13,7 @@ import { PEOPLE } from './person';
 import { judge } from './replayLog';
 import { runJob, type Scenario } from './score';
 import { CONDITIONS } from './sensor';
+import { smooth } from './smooth';
 import { SWIPES } from './swipes';
 import { WORKSPACE } from './workspace';
 
@@ -41,6 +42,14 @@ describe('gestures', () => {
   // 30 results a second, with the mistakes a real model makes.
   it.each([['hover', 0.6], ['grab-pinch', 0.4], ['grab-fist', 0.6], ['string-strum', 0.5], ['ui-pass', 0.7]] as const)('%s survives a real camera', async (id, least) => {
     expect(await share(id, 0, 12)).toBeGreaterThanOrEqual(least);
+  }, 20000);
+  // A picture that shows half as much or half as much again, a dark room: the same gestures.
+  it.each([['narrow', 'grab-pinch', 0.6], ['narrow', 'throw', 0.25], ['wide', 'depth', 0.7], ['wide', 'ui-tools', 0.7], ['wide', 'throw', 0.6], ['dim', 'swipe-side', 0.6], ['dim', 'ui-top', 0.6]] as const)('through a %s camera %s still works', async (camera, id, least) => {
+    expect(await share(id, CONDITIONS.findIndex((c) => c.name === camera), 12, 'ar')).toBeGreaterThanOrEqual(least);
+  }, 20000);
+  it('a hand held still stays still on the screen, also in the dark', async () => {
+    const [room, ar] = await smooth(['dim'], 6);
+    for (const s of [room, ar]) { expect(s.open).toBeLessThan(13); expect(s.pinch).toBeLessThan(24); expect(s.model).toBeLessThan(8); expect(s.lag).toBeLessThan(190); }
   }, 20000);
 });
 

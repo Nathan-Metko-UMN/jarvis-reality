@@ -19,7 +19,7 @@ import type { Shape, V3 } from './hand';
 import layout from './layout.json';
 import { Person, type Hand, type Traits } from './person';
 import { Rng } from './rng';
-import { CH, CW, FOV, Sensor, face, perfect, type Condition } from './sensor';
+import { CH, CW, FOV, Sensor, face, perfect, useLens, type Condition } from './sensor';
 
 export const W = layout.width, H = layout.height, SIDES: readonly Side[] = ['left', 'right'];
 const clock = { t: 0 };
@@ -67,7 +67,7 @@ export class App {
 
   constructor(setup: Setup) {
     const { cond, who, seed } = setup;
-    this.rng = new Rng(seed); this.cond = cond; this.view = setup.view; this.mode = setup.mode;
+    useLens(cond.lens); this.rng = new Rng(seed); this.cond = cond; this.view = setup.view; this.mode = setup.mode;
     // Each trial starts well after the one before, so that no state of the reused workspace is still running.
     clock.t += 10; this.start = clock.t;
     this.me = new Person(who, this.rng, clock); this.sensor = new Sensor(new Rng(seed + 77), setup.noisy ?? !cond.ideal);
@@ -75,7 +75,10 @@ export class App {
     this.settings = setup.view === 'ar' ? { ...s, parallax: 0 } : s;
     this.core.view = setup.view; this.core.configure(this.settings, SCREEN);
     if ('autoCenter' in this.core.head) this.core.head.autoCenter = true;
-    this.head.d = who.distance + 0.1; this.nextLook = clock.t + this.rng.u() / cond.rate;
+    this.head.d = who.distance + 0.1;
+    // Somebody has been sitting there for a moment before the first hand comes up.
+    for (let i = 30; i > 0; i--) { const ms = clock.t * 1000 - i * 40; this.core.pushFace(face(0, 0.01, this.head.d, this.rng), CW, CH, ms); this.core.update(0.04, ms); }
+    this.nextLook = clock.t + this.rng.u() / cond.rate;
 
     const root = new El(); this.air = new AirLayer(root as unknown as HTMLElement, () => ({ querySelectorAll: () => this.targets.map((t) => t.el) }) as unknown as HTMLElement, () => {});
     if (setup.mode === 'music') {
@@ -105,7 +108,7 @@ export class App {
       const m = w.bodies[0]; this.item = m;
       w.exit(); w.enter(); m.stopGlide(); m.velocity.set(0, 0, 0); m.spin.set(0, 0, 0); m.explode = 0; if (m.style !== 'original') m.setStyle('original');
       m.place(new THREE.Vector3(0, 0, -3.5), new THREE.Quaternion(), size * this.rng.pick([1, 0.6])); w.select?.((w.items()[0]).id);
-      this.off.push(w.on('grab', (d: { side: Side; hands: number }) => this.note('grab', { side: d.side, hands: d.hands })), w.on('release', (d: { side: Side; thrown: boolean }) => this.note('release', { side: d.side, thrown: d.thrown })),
+      this.off.push(w.on('grab', (d: { side: Side; hands: number }) => this.note('grab', { side: d.side, hands: d.hands })), w.on('release', (d: { side: Side; thrown: boolean }) => this.note('release', { side: d.side, thrown: d.thrown, v: m.velocity.toArray() })),
         w.on('change', (d: { reason: string }) => { if (['style', 'explode', 'remove'].includes(d.reason)) this.note(d.reason); }));
     }
     this.ctx = { dt: 0, time: 0, tracking: this.core.frame, settings: this.settings, screen: SCREEN, audio: this.audio.analysis, view: this.view, video: null, uiCapture: this.air.capture };
@@ -187,7 +190,7 @@ export class App {
   // ── what a practised user knows: where to put the hand so that it shows up at a place on the screen ──
   /** The app's answer to a steady, perfectly seen hand. */
   private imagine(h: Hand, at: V3, shape: Shape, what: Target): { px: number; py: number; z: number } {
-    const core = new TrackingCore(false); core.view = this.view; core.configure(this.settings, SCREEN);
+    const core = new TrackingCore(false); core.view = this.view; core.configure(this.settings, SCREEN); core.reach?.copy(this.core.reach);
     const j = h.imagine(new Float64Array(63), at, shape);
     // Only its settled answer counts, so the filters are given time.
     for (let i = 0; i < 14; i++) { core.pushHands([perfect({ side: h.side, joints: j })], CW, CH, 1000 + i * 33, 1010 + i * 33); core.update(0.033, 1012 + i * 33); }

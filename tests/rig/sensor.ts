@@ -12,18 +12,30 @@
  *   them is lost 0.6 times a second and comes back at 1.6 a second, a tenth of the labels are wrong; from 2.9 on neither
  *   a moving hand (four clips of drags, 800 pictures): what counts is how far it moved since the last picture, in palm
  *   lengths. At 0.1 nothing, at 0.2 it is missed in 15 % and a closed pinch reads open in 40 %, at 0.35 in 35 % and 85 %
- * A webcam picture of a real hand in room light is worse than a rendering, hence GRAIN.
+ * A webcam picture of a real hand in room light is worse than a rendering, hence USUAL.grain.
  */
 import type { Side } from '../../src/core/types';
 import type { RawFace, RawHand } from '../../src/tracking/protocol';
 import { PALM, PALM_M } from './hand';
 import type { Rng } from './rng';
 
-export const CW = 1280, CH = 720, FOV = 70;
-export const FOCAL = CW / 2 / Math.tan((FOV * Math.PI) / 360);
-const GRAIN = 1.3;
+/** A webcam. The app is never told which one it has: it goes on assuming 70 degrees. */
+export interface Lens { w: number; h: number; /** across the picture, degrees */ fov: number; /** it looks up by this many degrees, as in the lid of a laptop; negative: down from a monitor */ up?: number; /** metres by which the user sits higher than usual, seen from the camera: about 0.15 for a lid, less than 0 for a monitor */ high?: number; /** seconds a picture is exposed */ exposure?: number; /** size of the model's mistakes */ grain?: number }
+const USUAL: Required<Lens> = { w: 1280, h: 720, fov: 70, up: 0, high: 0, exposure: 0.025, grain: 1.3 };
+/** What the app assumes. */
+export const FOV = 70;
+let lens = USUAL;
+/** Picture size and focal length in pixels of the camera in use. */
+export let CW = USUAL.w, CH = USUAL.h, FOCAL = 0;
+let sinUp = 0, cosUp = 1;
+/** Changes the camera, for everything that follows in this process. */
+export function useLens(l?: Partial<Lens>) {
+  lens = { ...USUAL, ...l }; CW = lens.w; CH = lens.h; FOCAL = CW / 2 / Math.tan((lens.fov * Math.PI) / 360);
+  sinUp = Math.sin((lens.up * Math.PI) / 180); cosUp = Math.cos((lens.up * Math.PI) / 180);
+}
+useLens();
 
-export interface Condition { name: string; /** hand results per second */ rate: number; /** capture to arrival, ms: mean and spread */ delay: [number, number]; /** frames drawn per second */ app: number; /** no camera mistakes at all */ ideal?: boolean }
+export interface Condition { name: string; /** hand results per second */ rate: number; /** capture to arrival, ms: mean and spread */ delay: [number, number]; /** frames drawn per second */ app: number; /** no camera mistakes at all */ ideal?: boolean; lens?: Partial<Lens> }
 export const CONDITIONS: readonly Condition[] = [
   { name: '30/s', rate: 30, delay: [38, 6], app: 60 },
   { name: '20/s', rate: 20, delay: [70, 14], app: 60 },
@@ -31,21 +43,35 @@ export const CONDITIONS: readonly Condition[] = [
   { name: '7/s', rate: 7, delay: [185, 40], app: 30 },
   // Only with --ideal: what still fails here is the app's rule or the rig's script, not the tracking.
   { name: 'ideal', rate: 60, delay: [15, 1], app: 60, ideal: true },
+  // Only with --cameras: the same people and gestures in front of other webcams. A dim room makes most of them slow and blurred.
+  { name: 'usual', rate: 30, delay: [45, 8], app: 60, lens: {} },
+  { name: 'narrow', rate: 30, delay: [45, 8], app: 60, lens: { w: 1280, h: 720, fov: 54 } },
+  { name: 'wide', rate: 30, delay: [45, 8], app: 60, lens: { w: 1280, h: 720, fov: 92 } },
+  { name: '4:3', rate: 30, delay: [45, 8], app: 60, lens: { w: 640, h: 480, fov: 58, grain: 1.5 } },
+  { name: 'lid', rate: 30, delay: [45, 8], app: 60, lens: { w: 1280, h: 720, fov: 76, up: 14, high: 0.15 } },
+  { name: 'above', rate: 30, delay: [45, 8], app: 60, lens: { w: 1280, h: 720, fov: 70, up: -14, high: -0.13 } },
+  { name: 'dim', rate: 15, delay: [75, 12], app: 60, lens: { w: 1280, h: 720, fov: 74, exposure: 0.06, grain: 1.9 } },
 ];
 /** A hand at one moment. joints: user frame, third value = distance from the camera (hand.ts). */
 export interface Seen { side: Side; joints: Float64Array }
 
 /** Camera pixel (raw, not mirrored) of a point in the user frame: the user's right is on the LEFT of the raw picture. */
-export const toImage = (x: number, y: number, dist: number, o: { u: number; v: number }) => { o.u = 0.5 - (x * FOCAL) / dist / CW; o.v = 0.5 - (y * FOCAL) / dist / CH; return o; };
+export const toImage = (x: number, y: number, dist: number, o: { u: number; v: number }) => { y += lens.high; const d = dist * cosUp + y * sinUp, h = y * cosUp - dist * sinUp; o.u = 0.5 - (x * FOCAL) / d / CW; o.v = 0.5 - (h * FOCAL) / d / CH; return o; };
 
+/** The joints as the camera has them, along its own axes. */
+function tilted(j: Float64Array) {
+  if (!sinUp && !lens.high) return j;
+  const o = new Float64Array(63);
+  for (let i = 0; i < 63; i += 3) { o[i] = j[i]; const y = j[i + 1] + lens.high; o[i + 1] = y * cosUp - j[i + 2] * sinUp; o[i + 2] = j[i + 2] * cosUp + y * sinUp; }
+  return o;
+}
 /** What an ideal model would say. */
 export function perfect(s: Seen): RawHand {
-  const j = s.joints, image = new Float32Array(63), world = new Float32Array(63), o = { u: 0, v: 0 };
+  const j = tilted(s.joints), image = new Float32Array(63), world = new Float32Array(63);
   let cx = 0, cy = 0, cz = 0;
   for (let i = 0; i < 21; i++) { cx += j[i * 3] / 21; cy += j[i * 3 + 1] / 21; cz += j[i * 3 + 2] / 21; }
   for (let i = 0; i < 21; i++) {
-    toImage(j[i * 3], j[i * 3 + 1], j[i * 3 + 2], o);
-    image[i * 3] = o.u; image[i * 3 + 1] = o.v; image[i * 3 + 2] = ((j[i * 3 + 2] - j[2]) * FOCAL) / j[2] / CW;
+    image[i * 3] = 0.5 - (j[i * 3] * FOCAL) / j[i * 3 + 2] / CW; image[i * 3 + 1] = 0.5 - (j[i * 3 + 1] * FOCAL) / j[i * 3 + 2] / CH; image[i * 3 + 2] = ((j[i * 3 + 2] - j[2]) * FOCAL) / j[2] / CW;
     world[i * 3] = -(j[i * 3] - cx); world[i * 3 + 1] = -(j[i * 3 + 1] - cy); world[i * 3 + 2] = j[i * 3 + 2] - cz;
   }
   return { image, world, label: s.side, score: 0.97 };
@@ -72,7 +98,7 @@ class Fault {
   }
   /** closed 0..1: how much of the hand hides itself. extra: blur, border, overlap. */
   step(dt: number, closed: number, extra: number) {
-    const { rng, out, slowF, slowJ, fixed } = this, k = Math.exp(-dt / 0.3), n = Math.sqrt(1 - k * k), worse = (1 + 1.1 * closed) * GRAIN * extra, jit = (1 + 1.4 * closed) * GRAIN * extra;
+    const { rng, out, slowF, slowJ, fixed } = this, k = Math.exp(-dt / 0.3), n = Math.sqrt(1 - k * k), worse = (1 + 1.1 * closed) * lens.grain * extra, jit = (1 + 1.4 * closed) * lens.grain * extra;
     for (let i = 0; i < 36; i++) slowF[i] = slowF[i] * k + rng.g() * n;
     for (let i = 0; i < 126; i++) slowJ[i] = slowJ[i] * k + rng.g() * n;
     for (let w = 0; w < 2; w++) for (let a = 0; a < 3; a++) {
@@ -116,7 +142,7 @@ export class Sensor {
       if (!this.noisy) { found.push({ raw, ...c }); return; }
       const dt = last ? Math.max(0.005, t - last.t) : 0.033, moved = last ? Math.hypot((c.u - last.u) * CW, (c.v - last.v) * CH) : 0, S = c.size;
       // Movement smears the hand over the exposure (about 1/40 s indoors) and shifts it inside the crop the model looks at.
-      const blur = ((moved / dt) * 0.025) / S, shift = moved / S;
+      const blur = ((moved / dt) * lens.exposure) / S, shift = moved / S;
       const other = at.find((_, i) => i !== k), sep = other ? (2 * Math.hypot((c.u - other.u) * CW, (c.v - other.v) * CH)) / (S + other.size) : 9, over = Math.max(0, 1 - sep / 1.05), beside = Math.min(1, Math.max(0, (2.9 - sep) / 0.6));
       this.was[h.side] = { u: c.u, v: c.v, t, lost: 0 };
       let gone = rng.u() < 0.002 + 0.5 * sig((blur - 0.75) / 0.12) + Math.min(0.75, 1.3 * Math.max(0, shift - 0.1));

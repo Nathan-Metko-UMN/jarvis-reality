@@ -14,11 +14,8 @@ import type { Quat, ScreenInfo, Side, ViewName } from '../core/types';
 import { createFeatures, measure, palmSize, PALM_POINTS, PALM_SIZE } from './handGeometry';
 import { fitPalm, mulQuat } from './palmFit';
 import type { RawHand } from './protocol';
+import type { Reach } from './reach';
 
-/** Fraction of the camera image that spans the whole screen at reach = 1. */
-const REGION_X = 0.66, REGION_Y = 0.58;
-/** Palm height in the image (from the top) that means "middle of the screen". */
-const CENTRE_Y = 0.54;
 /** People aim with thumb and index, which sit this far above the palm centre on the screen plane (0.17 pinched, 0.4 open). */
 const AIM_LIFT = 0.25;
 /** Real distance from the camera (units of 10 cm) that maps to HAND_Z_NEUTRAL, and world units per real unit. */
@@ -70,7 +67,7 @@ export class HandMapper {
   private readonly flat = createFeatures();
   private readonly turn: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
-  map(h: RawHand, side: Side, width: number, height: number, fovDeg: number, reach: number, screen: ScreenInfo, view: ViewName) {
+  map(h: RawHand, side: Side, width: number, height: number, fovDeg: number, reach: number, screen: ScreenInfo, view: ViewName, area: Reach) {
     // The model's hand size wobbles from frame to frame and says little about the real hand, so fix it.
     const size = palmSize(h.world) || REAL_PALM, k = PALM_SIZE / size;
     this.distance = clamp(handDistance(h, width, height, fovDeg), 0.12, 2);
@@ -79,13 +76,14 @@ export class HandMapper {
       px += h.image[i * 3] / 5; py += h.image[i * 3 + 1] / 5;
       x += h.world[i * 3] / 5; y += h.world[i * 3 + 1] / 5; z += h.world[i * 3 + 2] / 5;
     }
-    this.aim[0] = clamp(((0.5 - px) / REGION_X) * reach, -0.95, 0.95) * screen.width;
-    this.aim[1] = clamp(((CENTRE_Y - py) / REGION_Y) * reach, -1.05, 1.05) * screen.height - AIM_LIFT;
-    this.aim[2] = clamp(HAND_Z_NEUTRAL + (this.distance * 10 - Z_NEUTRAL_DIST) * Z_GAIN, HAND_Z_MIN, HAND_Z_MAX);
+    this.aim[0] = clamp(((0.5 - px) / area.shareX) * reach, -0.95, 0.95) * screen.width;
+    this.aim[1] = clamp(((area.centre - py) / area.shareY) * reach, -1.05, 1.05) * screen.height - AIM_LIFT;
+    const depth = area.depth(this.distance);
+    this.aim[2] = clamp(HAND_Z_NEUTRAL + (depth * 10 - Z_NEUTRAL_DIST) * Z_GAIN, HAND_Z_MIN, HAND_Z_MAX);
     if (view === 'ar') {
       const cover = coverSize(width, height, screen), at = imageToScreen(px, py, cover);
       this.aim[0] = at.x; this.aim[1] = at.y;
-      this.aim[2] = clamp(HAND_Z_NEUTRAL - (this.distance * 10 - Z_NEUTRAL_DIST) * Z_GAIN_AR, HAND_Z_MIN, HAND_Z_MAX);
+      this.aim[2] = clamp(HAND_Z_NEUTRAL - (depth * 10 - Z_NEUTRAL_DIST) * Z_GAIN_AR, HAND_Z_MIN, HAND_Z_MAX);
     }
     for (let i = 0; i < 21; i++) {
       this.local[i * 3] = -(h.world[i * 3] - x) * k;

@@ -18,6 +18,7 @@ export const trace = (id: string, view: ViewName, cond: number, k: number, every
 /** Every axis in both views. Quick, so it is part of every run. */
 export async function ways(): Promise<Way[]> { await openWorkspace(); return [...(await directions()), ...(await carried())]; }
 export { compare, compass, CONDITIONS };
+export { smooth, smoothTable } from './smooth';
 export { headTable } from './head';
 import { HEAD_CONDITIONS, headScore } from './head';
 export const heads = () => HEAD_CONDITIONS.map(([rate, delay]) => headScore(rate, delay));

@@ -51,6 +51,17 @@ async function honest(s: MediaStream): Promise<MediaStream> {
   return s;
 }
 
+/** Fewer pictures per second than this and fast hands get lost between two of them. */
+const ENOUGH_FPS = 24;
+/** Some cameras give 720p only at 10 or 15 pictures a second and 640 x 480 at 30: hands need the pictures more than the
+ *  pixels. Asked of the open camera, so that it stays the same one; whatever refuses is used as it is. */
+async function brisk(s: MediaStream): Promise<MediaStream> {
+  const track = s.getVideoTracks()[0], rate = track?.getSettings?.().frameRate, most = track?.getCapabilities?.().frameRate?.max;
+  if (rate && rate < ENOUGH_FPS && most && most >= ENOUGH_FPS)
+    await track.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: ENOUGH_FPS } }).catch(() => {});
+  return s;
+}
+
 export async function openCamera(deviceId?: string): Promise<MediaStream> {
   const media = globalThis.navigator?.mediaDevices;
   if (!media?.getUserMedia) throw new CameraError('no-camera', 'This system offers no camera access.');
@@ -63,7 +74,7 @@ export async function openCamera(deviceId?: string): Promise<MediaStream> {
   attempts.push({ audio: false, video: deviceId ? { deviceId: { ideal: deviceId } } : true });
   let last: unknown;
   for (const c of attempts) {
-    try { return await honest(await media.getUserMedia(c)); } catch (e) {
+    try { return await honest(await brisk(await media.getUserMedia(c))); } catch (e) {
       last = e;
       // Only wrong constraints or a vanished device are worth another attempt.
       if (!['OverconstrainedError', 'NotFoundError'].includes((e as DOMException)?.name)) break;

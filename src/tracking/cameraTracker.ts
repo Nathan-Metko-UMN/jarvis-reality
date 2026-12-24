@@ -224,7 +224,7 @@ export function createTracker(): CameraTracker {
       stream = opened;
       // Another camera looks from another place. It can be another one without anybody asking for it, when one is unplugged.
       const id = opened.getVideoTracks()[0]?.getSettings?.().deviceId ?? '';
-      if (id !== lastDevice) { core.head.forgetOrigin(); lastDevice = id; }
+      if (id !== lastDevice) { core.head.forgetOrigin(); core.reach.reset(); lastDevice = id; }
       const v = document.createElement('video');
       v.muted = true; v.playsInline = true; v.autoplay = true;
       v.srcObject = stream;

@@ -14,7 +14,7 @@ import { App, SCREEN, SIDES } from './app';
 import type { V3 } from './hand';
 import { Hand, PEOPLE } from './person';
 import { Rng } from './rng';
-import { CH, CONDITIONS, CW, FOV, face, perfect } from './sensor';
+import { CH, CONDITIONS, CW, FOV, face, perfect, useLens } from './sensor';
 import { turned } from './workspace';
 import { point, raise } from './act';
 
@@ -24,10 +24,13 @@ const calm = { ...PEOPLE[1], tremor: 0, pitch: 0, yaw: 0, roll: 0, scatter: 0 };
 const flip = (h: RawHand): RawHand => ({ ...h, label: h.label === 'left' ? 'right' : 'left', image: h.image.map((v, i) => (i % 3 ? v : 1 - v)), world: h.world.map((v, i) => (i % 3 ? v : -v)) });
 
 /** The settled answer to a hand held at `at`, turned by `rot` (pitch, yaw, roll as in hand.ts). */
-function seen(view: ViewName, side: Side, at: V3, rot: V3, mirrored: boolean) {
+function seen(view: ViewName, side: Side, at: V3, rot: V3, mirrored: boolean, from = at) {
   const core = new TrackingCore(false), clock = { t: 0 }, h = new Hand(side, calm, new Rng(3), clock), j = new Float64Array(63);
   core.view = view; core.configure({ ...DEFAULT_SETTINGS, cameraFov: FOV, cameraMirrored: mirrored, parallax: view === 'ar' ? 0 : 1 }, SCREEN);
   h.anchor('palm'); h.place(...at); h.set('open'); h.rotate(...rot, 0.001, 0); clock.t = 1;
+  // Depth counts from where the hand usually is, so it is there first.
+  const usual = new Hand(side, calm, new Rng(3), clock), u = new Float64Array(63); usual.anchor('palm'); usual.place(...from); usual.set('open'); usual.joints(u); const before = perfect({ side, joints: u });
+  for (let i = 0; i < 30; i++) { core.pushHands([mirrored ? flip(before) : before], CW, CH, i * 33, 10 + i * 33); core.update(0.033, 12 + i * 33); }
   h.joints(j); const raw = perfect({ side, joints: j });
   for (let i = 0; i < 40; i++) { core.pushHands([mirrored ? flip(raw) : raw], CW, CH, 1000 + i * 33, 1010 + i * 33); core.update(0.033, 1012 + i * 33); }
   const s = core.frame.hands[side];
@@ -41,11 +44,12 @@ const way = (what: string, view: ViewName, got: Vector3, want: Vector3, least: n
 };
 
 export async function directions(): Promise<Way[]> {
+  useLens();
   const out: Way[] = [];
   for (const view of VIEWS) for (const mirrored of [false, true]) for (const side of SIDES) {
     const m = side === 'right' ? 1 : -1, nearer = view === 'ar' ? 1 : -1, who = `${side} hand${mirrored ? ', mirroring camera' : ''}`, base: V3 = [m * 0.1, 0, 0.55], none: V3 = [0, 0, 0], a = seen(view, side, base, none, mirrored);
     if (!a.present) { out.push({ what: `${who}: known as the ${side} one`, view, ok: false, got: 0 }); continue; }
-    const to = (d: V3) => sub(a.palm, seen(view, side, [base[0] + d[0], base[1] + d[1], base[2] + d[2]], none, mirrored).palm);
+    const to = (d: V3) => sub(a.palm, seen(view, side, [base[0] + d[0], base[1] + d[1], base[2] + d[2]], none, mirrored, base).palm);
     out.push(way(`${who} goes right`, view, to([0.06, 0, 0]), new Vector3(1, 0, 0), 0.1), way(`${who} goes up`, view, to([0, 0.06, 0]), new Vector3(0, 1, 0), 0.1));
     // Moving straight at the camera also changes the place in the picture, which is right; only the depth is judged.
     const z = to([0, 0, -0.12]).z * nearer; out.push({ what: `${who} comes toward the camera`, view, ok: z > 0.2, got: +z.toFixed(2) });

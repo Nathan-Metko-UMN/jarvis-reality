@@ -197,9 +197,12 @@ const TRACK_WIDTH = 576, SEARCH_WIDTH = 256;
 const BODY_WIDTH = 640;
 const reader = new PictureReader();
 let handCount = 0, sinceSearch = 0;
+/** x, y of every joint in the last picture: the next one is exposed for them. */
+let joints: number[] = [];
 function handWidth(): number {
   sinceSearch++;
-  const search = delegate === 'GPU' && handCount < 2 && sinceSearch >= (handCount === 0 ? 2 : 6);
+  // The processor shrinks properly by itself, but only the small picture averages the noise of a dark room away.
+  const search = handCount < 2 && sinceSearch >= (handCount === 0 ? 2 : 6);
   if (search) sinceSearch = 0;
   return search ? SEARCH_WIDTH : TRACK_WIDTH;
 }
@@ -207,7 +210,7 @@ function handWidth(): number {
 async function detect(frame: VideoFrame | ImageBitmap, ts: number, run: readonly ModelName[], forget: boolean) {
   const width = 'displayWidth' in frame ? frame.displayWidth : frame.width;
   const height = 'displayHeight' in frame ? frame.displayHeight : frame.height;
-  const start = performance.now(), picture = await reader.read(frame, run.includes('hands') ? handWidth() : BODY_WIDTH);
+  const start = performance.now(), picture = await reader.read(frame, run.includes('hands') ? handWidth() : BODY_WIDTH, run.includes('hands') ? joints : undefined);
   // The models may have been replaced while the picture was being copied.
   const m = models;
   if (!m) return;
@@ -218,6 +221,7 @@ async function detect(frame: VideoFrame | ImageBitmap, ts: number, run: readonly
     if (forget) { m.hands.detectForVideo(blank, mpTs); lastTs = ++mpTs; }
     const hands = packHands(m.hands.detectForVideo(picture, mpTs)), ms = performance.now() - start;
     handCount = hands.length;
+    joints = hands.flatMap((h) => Array.from({ length: 42 }, (_, i) => h.image[(i >> 1) * 3 + (i & 1)]));
     // Without a hand there is less to do; that says nothing about the speed.
     if (handCount) handsMs = handsMs ? handsMs + (ms / handCount - handsMs) * 0.1 : ms / handCount;
     post({ type: 'hands', ts, hands, width, height, ms }, hands.flatMap((h) => [h.image.buffer, h.world.buffer]));
